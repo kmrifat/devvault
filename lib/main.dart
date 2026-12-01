@@ -83,8 +83,9 @@ Future<void> main([List<String> args = const []]) async {
   // Sparkle on macOS installs in place; elsewhere, View Release.
   final installer = phone ? null : await ChannelUpdateInstaller.load();
   // AI agents (P5) reach the app through a Unix socket (ADR-0006): in its
-  // sandbox container on macOS, in `$XDG_RUNTIME_DIR` on Linux; through a
-  // named pipe on Windows.
+  // sandbox container on macOS, in the user's runtime directory (or a
+  // private folder in their home) on Linux; through a named pipe on
+  // Windows.
   final agents = switch (defaultTargetPlatform) {
     TargetPlatform.macOS => AgentEndpoint.macOS(
       Platform.environment,

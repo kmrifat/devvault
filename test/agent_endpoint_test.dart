@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:agent_bridge/agent_bridge.dart' show isPrivateDirectory;
 import 'package:devvault/services/agent_socket.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,45 +13,47 @@ void main() {
     addTearDown(() => runtime.delete(recursive: true));
   });
 
-  Future<void> chmod(String mode, String path) async =>
-      expect((await Process.run('chmod', [mode, path])).exitCode, 0);
-
-  test(r'the socket is in $XDG_RUNTIME_DIR when only its owner can open '
-      'it', () async {
-    await chmod('700', runtime.path);
-    final endpoint = AgentEndpoint.linux({
-      'XDG_RUNTIME_DIR': runtime.path,
-    }, '/opt/devvault/devvault');
-    expect(endpoint?.socket, '${runtime.path}/devvault.sock');
+  test('Linux: serves at the shared socket path, making its folder '
+      'private', () async {
+    final socket = '${runtime.path}/state/devvault/devvault.sock';
+    final endpoint = AgentEndpoint.linux(
+      {},
+      '/opt/devvault/devvault',
+      socket: socket,
+    );
+    expect(endpoint?.socket, socket);
+    expect(isPrivateDirectory('${runtime.path}/state/devvault'), isTrue);
     expect(endpoint?.helper, isNull, reason: 'no helper in this "bundle"');
   });
 
-  test('a runtime directory others can open, or none, turns agents '
-      'off', () async {
-    await chmod('755', runtime.path);
+  test('Linux: a folder that is a link turns agents off', () async {
+    final target = await Directory('${runtime.path}/target').create();
+    final link = await Link('${runtime.path}/link').create(target.path);
     expect(
-      AgentEndpoint.linux({'XDG_RUNTIME_DIR': runtime.path}, '/x/devvault'),
+      AgentEndpoint.linux({}, '/x/devvault', socket: '${link.path}/s.sock'),
       isNull,
     );
-    expect(AgentEndpoint.linux({}, '/x/devvault'), isNull);
   });
 
   test('the helper: the AppImage with --mcp, or the one in the '
       'bundle', () async {
-    await chmod('700', runtime.path);
-    final appImage = AgentEndpoint.linux({
-      'XDG_RUNTIME_DIR': runtime.path,
-      'APPIMAGE': '/home/a/devvault-linux-x64.AppImage',
-    }, '/tmp/.mount_x/usr/lib/devvault/devvault');
+    final socket = '${runtime.path}/devvault.sock';
+    final appImage = AgentEndpoint.linux(
+      {'APPIMAGE': '/home/a/devvault-linux-x64.AppImage'},
+      '/tmp/.mount_x/usr/lib/devvault/devvault',
+      socket: socket,
+    );
     expect(appImage?.helper, '/home/a/devvault-linux-x64.AppImage');
     expect(appImage?.helperArgs, ['--mcp']);
 
     final bundle = await Directory.systemTemp.createTemp('devvault_bundle_');
     addTearDown(() => bundle.delete(recursive: true));
     await File('${bundle.path}/devvault-mcp').writeAsString('');
-    final tarball = AgentEndpoint.linux({
-      'XDG_RUNTIME_DIR': runtime.path,
-    }, '${bundle.path}/devvault');
+    final tarball = AgentEndpoint.linux(
+      {},
+      '${bundle.path}/devvault',
+      socket: socket,
+    );
     expect(tarball?.helper, '${bundle.path}/devvault-mcp');
     expect(tarball?.helperArgs, isEmpty);
   });

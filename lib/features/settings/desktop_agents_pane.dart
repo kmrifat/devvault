@@ -42,7 +42,8 @@ class DesktopAgentsPane extends ConsumerWidget {
               description: supported
                   ? 'Claude Code and other MCP clients reach DevVault through '
                         'devvault-mcp. Every secret asks you first.'
-                  : 'Available on macOS for now.',
+                  : 'DevVault has no private folder on this computer for '
+                        'agents to reach it through.',
               details: [
                 if (bridge.otherInstance)
                   'Another copy of DevVault is already serving agents.',

@@ -14,10 +14,16 @@ ADR-0006 explains the transport choice.
   `$HOME/Library/Containers/com.binarycastle.devvault/Data/tmp/dv.sock`.
   Inside the sandbox the app sees the same file as `$HOME/tmp/dv.sock`.
   The container's `tmp` folder is mode 0700.
-- **Linux:** a Unix domain socket at `$XDG_RUNTIME_DIR/devvault.sock`. The
-  XDG spec makes that directory the user's own, mode 0700, emptied at
-  logout; the app checks that no one else may open it and serves nothing
-  if `$XDG_RUNTIME_DIR` is unset or open to others.
+- **Linux:** a Unix domain socket named `devvault.sock` in the user's
+  runtime directory, `/run/user/<uid>` (what `$XDG_RUNTIME_DIR` names in a
+  desktop session: the user's own, mode 0700, emptied at logout), when it
+  is a directory, not a link, that no one else may open. Without one (no
+  systemd-logind, WSL, a container) it is in `~/.local/state/devvault`,
+  which the app creates and keeps at 0700; the app serves nothing if it
+  can't. The app and the helper both work this out from the user id and
+  the file system, never from `$XDG_RUNTIME_DIR`, which a desktop
+  launcher and the terminal an MCP client runs in may set differently
+  (`linuxSocketPath` in `agent_bridge`).
 - **Windows:** a named pipe, `\\.\pipe\devvault-<user SID>` (Dart has no
   Unix sockets there). Its DACL grants that user alone; remote clients are
   rejected; the app serves only a name it created first. The helper

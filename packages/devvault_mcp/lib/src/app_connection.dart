@@ -114,9 +114,9 @@ class AppConnection {
   }
 }
 
-/// Where the app's socket is on this OS, from the environment: on Windows
-/// the current user's named pipe. Null for Linux without
-/// `$XDG_RUNTIME_DIR`.
+/// Where the app's socket is on this OS: on Windows the current user's
+/// named pipe; on Linux [linuxSocketPath], worked out as the app does.
+/// Null when that can't be worked out.
 String? defaultSocketPath(
   Map<String, String> environment, {
   bool macOS = false,
@@ -128,12 +128,7 @@ String? defaultSocketPath(
     final home = environment['HOME'];
     return home == null ? null : socketPathForHome(home);
   }
-  if (linux) {
-    final runtime = environment['XDG_RUNTIME_DIR'];
-    return runtime == null || runtime.isEmpty
-        ? null
-        : socketPathInRuntimeDir(runtime);
-  }
+  if (linux) return linuxSocketPath(home: environment['HOME']);
   return null;
 }
 

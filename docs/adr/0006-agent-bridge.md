@@ -64,10 +64,12 @@ The socket path is 74 bytes for this user, against the 104-byte
 - The helper never reads the vault, the password or any file in the
   container other than the socket. Its pairing token lives in
   `~/.config/devvault/agent-token`.
-- Linux uses the same transport at `$XDG_RUNTIME_DIR/devvault.sock`
-  (P5-11): the app serves only if that directory is closed to group and
-  others. The helper ships beside the app in the tarball; the AppImage
-  runs it with `AppRun --mcp`, because its path inside the mounted image
+- Linux uses the same transport (P5-11), at
+  `/run/user/<uid>/devvault.sock` when that directory is closed to group
+  and others, otherwise in `~/.local/state/devvault` kept at 0700. Up to
+  1.3.1 it used `$XDG_RUNTIME_DIR` alone and turned agents off without a
+  private one. The helper ships beside the app in the tarball; the
+  AppImage runs it with `AppRun --mcp`, because its path inside the mounted image
   changes on every run. "Keep running when the window is closed" stays
   macOS-only: elsewhere a hidden window has no Dock icon to bring it back.
 - Windows uses a named pipe (P5-11), as Dart has no Unix sockets there:
