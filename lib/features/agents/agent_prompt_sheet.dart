@@ -4,9 +4,11 @@ import '../../data/agent_bridge.dart';
 import '../../shared/desktop_ui.dart';
 
 /// Shows [prompt] as a sheet (design frame N09) and resolves with the
-/// user's answer; null when the prompt closed first (the agent gave up or
-/// timed out, the vault locked) or the sheet was dismissed, which counts
-/// as a denial.
+/// user's answer. Dismissing it (Escape, a click outside) answers deny.
+/// Null means nobody answered here: the prompt closed first (the agent
+/// gave up or timed out, the vault locked), or the sheet was taken away
+/// with the page under it (unlocking swaps the unlock screen for the
+/// vault), and the prompt is still waiting.
 Future<AgentDecision?> showAgentPromptSheet(
   BuildContext context,
   AgentPrompt prompt,
@@ -47,7 +49,17 @@ class _AgentPromptSheetState extends State<AgentPromptSheet> {
   void _answer(AgentDecision decision) => Navigator.of(context).pop(decision);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope<AgentDecision>(
+    // Escape and a click outside answer deny, so a null result only ever
+    // means the sheet went without an answer.
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _answer(AgentDecision.deny);
+    },
+    child: _sheet(context),
+  );
+
+  Widget _sheet(BuildContext context) {
     final prompt = widget.prompt;
     final client = '“${prompt.client}”';
     final icon = DesktopIcon(
