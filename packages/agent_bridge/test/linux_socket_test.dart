@@ -1,3 +1,6 @@
+@TestOn('mac-os || linux')
+library;
+
 import 'dart:io';
 
 import 'package:agent_bridge/agent_bridge.dart';
