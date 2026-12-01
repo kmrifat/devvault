@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.3.1 (not released yet)
+## 1.3.1 (2026-12-02)
 
+[v1.3.1](https://github.com/kmrifat/devvault/releases/tag/v1.3.1), macOS and Linux.
 A fix for AI agents.
 
 - When an AI agent asked for something while the vault was locked,
