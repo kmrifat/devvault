@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agent_bridge/agent_bridge.dart' show Delivery;
 import 'package:devvault/app/layout.dart';
 import 'package:devvault/app/routes.dart';
@@ -113,6 +115,48 @@ void main() {
     await tester.tap(find.text('Allow'));
     await tester.pumpAndSettle();
     expect(await second, AgentDecision.allowOnce);
+  });
+
+  testWidgets('asked as the vault unlocks, the prompt waits for an answer', (
+    tester,
+  ) async {
+    // An agent asked while the vault was locked: its prompt is put up the
+    // moment the vault unlocks, while the unlock screen is still showing.
+    final dir = await tester.runAsync(() => testSupportDir(TestVault.sample));
+    await tester.pumpWidget(
+      testApp(
+        location: Routes.vault(),
+        supportDir: dir!,
+        layout: AppLayout.desktop,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = appContainer(tester);
+    final bridge = container.read(agentBridgeProvider.notifier);
+    // The unlock runs in real async; the agent's request is answered in
+    // the test's zone, as the app's would be.
+    final zone = Zone.current;
+    Future<AgentDecision>? answer;
+    container.listen(vaultSessionProvider, (_, next) {
+      if (next is Unlocked) {
+        answer ??= zone.run(
+          () => Future.microtask(() => bridge.debugAsk(samplePairPrompt())),
+        );
+      }
+    });
+    await tester.runAsync(
+      () => container.read(vaultSessionProvider.notifier).unlock(testPassword),
+    );
+    await tester.pumpAndSettle();
+
+    // The router swapping the unlock screen for the vault is no answer.
+    expect(
+      find.text('“claude-code” wants to connect to DevVault'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Allow'));
+    await tester.pumpAndSettle();
+    expect(await answer, AgentDecision.allowOnce);
   });
 
   testWidgets('a prompt that closes elsewhere takes its sheet away', (

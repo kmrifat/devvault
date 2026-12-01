@@ -128,13 +128,26 @@ class _DevVaultAppState extends ConsumerState<DevVaultApp> {
     final context = _router.routerDelegate.navigatorKey.currentContext;
     if (prompt == null || context == null) return;
     _showingAgentPrompt = true;
+    AgentDecision? decision;
     try {
-      final decision = await showAgentPromptSheet(context, prompt);
-      ref
-          .read(agentBridgeProvider.notifier)
-          .answer(prompt, decision ?? AgentDecision.deny);
+      decision = await showAgentPromptSheet(context, prompt);
+      if (decision != null) {
+        ref.read(agentBridgeProvider.notifier).answer(prompt, decision);
+      }
     } finally {
       _showingAgentPrompt = false;
+    }
+    if (!mounted) return;
+    // No answer: the prompt closed elsewhere, or the sheet went with the
+    // page under it. A request made while the vault was locked is asked
+    // the moment it unlocks, just before the router swaps the unlock
+    // screen for the vault, so the sheet shows again once that's done.
+    if (decision == null) {
+      final nextFrame = Completer<void>();
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => nextFrame.complete())
+        ..ensureVisualUpdate();
+      await nextFrame.future;
     }
     if (mounted) unawaited(_showAgentPrompt());
   }
