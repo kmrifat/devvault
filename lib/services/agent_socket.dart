@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:agent_bridge/agent_bridge.dart'
     show
         appImageHelperArgument,
+        ensurePrivateDirectory,
+        linuxSocketPath,
         pipeNameForCurrentUser,
-        socketPathInContainer,
-        socketPathInRuntimeDir;
+        socketPathInContainer;
 
 /// Where AI agents (P5, ADR-0006) reach the app on this machine, and how
 /// their MCP clients run the helper. Null where agents aren't served.
@@ -47,22 +48,24 @@ class AgentEndpoint {
     );
   }
 
-  /// Linux: the socket in `$XDG_RUNTIME_DIR`, which must be a directory
-  /// only its owner can open (the XDG spec's 0700), or agents stay off.
-  /// The helper is the AppImage run with `--mcp`, or `devvault-mcp` beside
-  /// the app in the release bundle.
-  static AgentEndpoint? linux(Map<String, String> environment, String exe) {
-    final runtime = environment['XDG_RUNTIME_DIR'];
-    if (runtime == null || runtime.isEmpty) return null;
-    final stat = FileStat.statSync(runtime);
-    // No access for group or others: 0o077.
-    if (stat.type != FileSystemEntityType.directory || stat.mode & 0x3F != 0) {
+  /// Linux: the socket at [linuxSocketPath], in the user's runtime
+  /// directory or, without one, in a folder this makes and keeps at 0700.
+  /// Agents stay off only when neither works. The helper is the AppImage
+  /// run with `--mcp`, or `devvault-mcp` beside the app in the release
+  /// bundle.
+  static AgentEndpoint? linux(
+    Map<String, String> environment,
+    String exe, {
+    String? socket,
+  }) {
+    final path = socket ?? linuxSocketPath(home: environment['HOME']);
+    if (path == null || !ensurePrivateDirectory(File(path).parent.path)) {
       return null;
     }
     final appImage = environment['APPIMAGE'];
     final bundled = File('${File(exe).parent.path}/devvault-mcp');
     return AgentEndpoint(
-      socket: socketPathInRuntimeDir(runtime),
+      socket: path,
       helper: appImage != null && appImage.isNotEmpty
           ? appImage
           : bundled.existsSync()

@@ -32,11 +32,7 @@ void main(List<String> args) {
           windows: io.Platform.isWindows,
         );
   if (socket == null) {
-    io.stderr.writeln(
-      io.Platform.isLinux
-          ? 'devvault-mcp: XDG_RUNTIME_DIR is not set'
-          : 'devvault-mcp: no DevVault socket on this OS',
-    );
+    io.stderr.writeln('devvault-mcp: no DevVault socket on this OS');
     io.exit(64);
   }
   final launch = !args.contains('--no-launch');
