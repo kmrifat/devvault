@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 (not released yet)
+
+A fix for AI agents.
+
+- When an AI agent asked for something while the vault was locked,
+  DevVault came to the front for the password, then told the agent you
+  had denied it once you unlocked, without ever showing the request. It
+  now shows the request after you unlock and waits for your answer.
+
 ## 1.3.0 (2026-11-11)
 
 [v1.3.0](https://github.com/kmrifat/devvault/releases/tag/v1.3.0), macOS and Linux.
