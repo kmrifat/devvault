@@ -59,9 +59,15 @@ void main() {
     expect(c.read(settingsProvider).keepRunningWhenClosed, isFalse);
   });
 
-  testWidgets('macOS only for now', (tester) async {
+  testWidgets('no socket: the switch is off and says why', (tester) async {
     await open(tester, supported: false);
-    expect(find.text('Available on macOS for now.'), findsOneWidget);
+    expect(
+      find.text(
+        'DevVault has no private folder on this computer for agents to '
+        'reach it through.',
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Allow AI agents'));
     await tester.pumpAndSettle();
     expect(appContainer(tester).read(settingsProvider).agentsEnabled, isFalse);

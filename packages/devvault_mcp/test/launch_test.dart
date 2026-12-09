@@ -15,16 +15,21 @@ void main() {
       );
     });
 
-    test(r'Linux: the socket in $XDG_RUNTIME_DIR', () {
+    test('Linux: where the app serves, whatever the environment says', () {
       expect(
-        defaultSocketPath({'XDG_RUNTIME_DIR': '/run/user/1000'}, linux: true),
-        '/run/user/1000/devvault.sock',
+        defaultSocketPath({'HOME': '/home/a'}, linux: true),
+        linuxSocketPath(home: '/home/a'),
+      );
+      expect(
+        defaultSocketPath({
+          'HOME': '/home/a',
+          'XDG_RUNTIME_DIR': '/somewhere/else',
+        }, linux: true),
+        linuxSocketPath(home: '/home/a'),
       );
     });
 
-    test(r'Linux without $XDG_RUNTIME_DIR, and Windows: none', () {
-      expect(defaultSocketPath({'HOME': '/home/a'}, linux: true), isNull);
-      expect(defaultSocketPath({'XDG_RUNTIME_DIR': ''}, linux: true), isNull);
+    test('nothing for an OS it was not told about', () {
       expect(defaultSocketPath({'HOME': r'C:\Users\a'}), isNull);
     });
   });

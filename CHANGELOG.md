@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- AI agents on Linux no longer depend on `$XDG_RUNTIME_DIR`. DevVault
+  serves agents from `/run/user/<uid>`, or from `~/.local/state/devvault`
+  (kept private) where there's no runtime directory, and `devvault-mcp`
+  finds it the same way. Before, Settings › AI Agents was switched off
+  with "Available on macOS for now." when the app didn't get a private
+  `$XDG_RUNTIME_DIR`.
+
 ## 1.3.1 (2026-12-02)
 
 [v1.3.1](https://github.com/kmrifat/devvault/releases/tag/v1.3.1), macOS and Linux.
