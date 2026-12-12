@@ -966,9 +966,9 @@ guarantee.
 - `vault` is what its creator typed. Each member's name is the `name` of
   their join request, unchanged.
 - A name is 1 to 100 code points, with no white space at either end and no
-  control characters (U+0000–U+001F, U+007F–U+009F, U+2028, U+2029, and the
-  bidirectional controls U+202A–U+202E and U+2066–U+2069, which can make one
-  name look like another).
+  control characters (U+0000–U+001F, U+007F–U+009F, U+2028, U+2029, U+FEFF,
+  and the bidirectional controls U+202A–U+202E and U+2066–U+2069, which can
+  make one name look like another) and no unpaired surrogates.
 - Names are labels. A reader that can't open `names`, or finds a name
   missing or breaking the rules, shows the member's identity fingerprint
   instead. That is not a reason to refuse the list.
@@ -1085,6 +1085,7 @@ the client takes the new list as its own and reports the change as done.
 | Add a member | after §11.5; they can read everything already in the vault |
 | Change a role | not the last owner's; no rotation |
 | Remove a member | rotates the VK (§11.10); not the last owner, and not yourself |
+| Rename the vault | its name is in `names` |
 | Seal again for everyone | to repair a damaged wrap |
 
 **Leaving.** A client MUST NOT let an owner remove themselves: whoever rotates
@@ -1113,20 +1114,24 @@ rotates to remove a member, or on suspicion that the VK leaked.
    for each member who stays.
 3. **Journal**, at `<vault_id>.rotation` like §9:
    ```
-   journal = nonce(24) || XChaCha20-Poly1305(new_vk || new vault.json bytes,
+   journal = nonce(24) || XChaCha20-Poly1305(state(1) || new_vk || new vault.json bytes,
              AAD = "devvault/team/v1/rotation-journal|" vault_id "|" old vk_id,
              key = old VK)
    ```
+   `state` is `0x00` (prepared).
 4. **Commit.** Write the new `vault.json` to the bucket, conditionally. A
    vault that doesn't sync skips this.
    - Refused (412): delete the journal. Nothing has changed; start again from
      the new list.
    - No answer: it may or may not have arrived. Keep the journal, and read
-     the bucket's `vault.json` before anything else. The same bytes: it is
-     committed. The file it was based on: write again, or give up and delete
-     the journal. Anything else: treat it as refused.
-5. **Re-encrypt locally**: blobs, then records, exactly as §9, including the
-   derived blob ids.
+     the bucket's `vault.json`, verified as always, before anything else. Its
+     `vk_id` is the new one: it is committed. It is the file this was based
+     on: write again, or give up and delete the journal. Anything else: treat
+     it as refused.
+5. **Re-encrypt locally.** Write the journal again with `state` `0x01`
+   (committed), then re-encrypt blobs and records exactly as §9, including
+   the derived blob ids. From here a client MUST NOT give the rotation up:
+   some objects only open with the new VK.
 6. Write the local `vault.json`, then delete the journal and the old blobs.
 7. **Push** the records and blobs.
 
