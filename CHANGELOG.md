@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.3.2 (not released yet)
+## 1.3.2 (2026-12-13)
 
+[v1.3.2](https://github.com/kmrifat/devvault/releases/tag/v1.3.2), macOS and Linux.
 Fixes for key rotation and for AI agents on Linux.
 
 - Rotating the vault key no longer loses the file of the other version in
