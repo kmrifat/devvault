@@ -1,14 +1,14 @@
 # ADR-0008: Team vaults: sharing a whole vault, without a server
 
-- Status: Proposed (2026-12-12, P8-01). Waiting for the owner's review
+- Status: Accepted (2026-12-12, P8-01)
 - Format: `docs/format/SPEC.md` §11
 
 ## Context
 
 DevVault stays free for one person. Sharing credentials with other people
 (a team, a company) becomes the paid part, so sharing has to exist first.
-Licensing, pricing and payment are decided elsewhere; nothing here depends
-on them.
+Nothing in the format depends on who has paid. §12 says which code is public
+and which is private. The price and how people pay are decided elsewhere.
 
 Today a vault belongs to one person. A random vault key (VK) encrypts every
 object and is wrapped twice, by the master password and by the recovery
@@ -191,6 +191,60 @@ seed, exactly like a recovery key, so a **printed owner** (a second identity,
 shown once in the §8 text form and stored on paper) is an ordinary owner in
 the list.
 
+### 12. What is open and what is private
+
+Decided by the owner, 2026-12-12.
+
+**Business model.** Free for one person. Team sharing is a one-time licence
+per person that works for ever and includes updates for a period, which can
+be renewed. No subscription and no hosted service.
+
+| | Where | Licence |
+|---|---|---|
+| The personal app; `vault_core` with **all** team crypto; `cred_parsers`; `vault_s3`; the format spec, vectors and Go verifier | `kmrifat/devvault`, public | Apache-2.0 |
+| The team screens and the licence check (package `devvault_team`) | `binary-castle/devvault-team`, private | Not open source |
+| The licence signing key and the licence generator | In neither repository and no build. Only the public key that checks licences ships. | |
+
+Official builds are the public app plus the private package. A build from the
+public repository alone is the complete personal app, with no team screens.
+
+**The rule for what goes where:** whatever decides who can read a vault is
+public, and so is whatever a personal vault needs to stay intact. The private
+package shows things and asks for things; `vault_core` does them and refuses
+what is wrong.
+
+**How the two are put together** (tried on a macOS release build with the
+skeleton package, 2026-12-12):
+
+- The release job checks the private repository out into
+  `packages/devvault_team/`, which the public `.gitignore` names, and writes a
+  `pubspec_overrides.yaml` whose `workspace:` list is the public one plus that
+  folder. `pubspec.yaml` and `pubspec.lock` don't change.
+- The private package depends on `devvault` and has the entry point.
+  `flutter build … -t packages/devvault_team/lib/main.dart` starts the public
+  app's own startup with one provider overridden. The public code never names
+  the private package, so it builds and passes CI without it.
+- `flutter pub get --enforce-lockfile` passes as long as the private package
+  adds no third-party dependency, and fails as soon as it does. That is
+  wanted: what official builds depend on stays visible in the public lockfile.
+- A Flutter plugin that only the private package depends on is **not
+  registered**. Plugins have to be dependencies of the public app.
+
+**What this costs, plainly:**
+
+- A determined person can patch an official binary and skip the licence
+  check. Private code makes that harder, not impossible.
+- Anyone may write their own team screens on the open crypto, and give them
+  away. Apache-2.0 allows it.
+- Official builds contain code the public can't read. "Open source" is true of
+  the personal app, the format and the crypto, not of the official binary, and
+  the README and package listings have to say so. The sensitive part, comparing
+  fingerprints before anyone is added, has its screen in the private package.
+  So the public API asks for that confirmation explicitly, and the security
+  review (P8-16) covers both repositories.
+- A licence is checked offline. Nobody can revoke one, notice one being
+  passed around, or stop a trial from being started again on a clean device.
+
 ## Threat model
 
 What each can do to a team vault. *Cannot* means a conforming device detects
@@ -283,26 +337,36 @@ or refuses it.
   verified, AWS S3 and Backblaze B2 haven't been probed yet.
 - The member list is limited to 256 members.
 
-## Open questions for the owner
+## Answers to the open questions
 
-1. **One owner: allowed?** Recommended: allow it, with a standing reminder
-   until there is a second owner, and offer the printed owner at creation.
-   The alternative is to require the printed owner or a second person before
-   the first item can be added.
-2. **Encrypted names: agreed?** (Difference 2.) The cost is that somebody
-   who can't open the VK sees ids and fingerprints, not names.
-3. **Is a viewer role worth shipping** if it is advisory unless the S3 key is
-   read-only? Recommended: ship it, and say exactly that next to it.
-4. **Storage without conditional writes:** refuse team vaults there, as
-   designed, or allow them with a warning as personal sync does?
-   Recommended: refuse.
-5. **S3 keys:** should the app allow handing over the inviter's keys at all,
-   or only explain how to make a key per member? Recommended: allow it with a
-   warning, since a team of two on R2 will otherwise give up.
-6. **The "replace these credentials" list after a removal:** only on the
-   owner's device, or a shared checklist the whole team sees? Shared needs a
-   small addition to the record format.
-7. **Can the app say who changed an item?** Not provably with this design.
-   Signing each record would allow it, at the cost of a signature per record
-   and a larger format change. Recommended: not in P8, and show no names
-   next to changes.
+The owner accepted the recommendations on 2026-12-12:
+
+1. **One owner is allowed.** The app keeps reminding until there is a second,
+   and offers the printed owner when a vault is created.
+2. **Names are encrypted.** Somebody who can't open the VK sees ids and
+   fingerprints, not names.
+3. **The viewer role ships,** with what it does and doesn't enforce said right
+   next to it.
+4. **Storage without conditional writes can't host a team vault.**
+5. **An inviter may hand over their own S3 keys,** with a warning and the
+   advice to make a key per member.
+6. *See below.*
+7. **Records aren't signed in P8,** so the app shows no names next to changes.
+8. **Removing a member always works,** whatever the state of the licence or
+   trial. Otherwise a licence would stand between a user and their security.
+9. **Team features are on the desktop only,** until somebody has checked
+   Apple's and Google's current rules about features bought outside their
+   stores. Phone builds still open, sync and preserve a personal vault that
+   holds a team identity.
+10. **One licence file per team,** kept encrypted in the team vault so that
+    everybody gets it by sync.
+
+### Defaults the owner can still change
+
+These had no answer. The planning session chose, and nothing in the format
+depends on either:
+
+- **The "replace these credentials" list** (question 6) stays on the device
+  of the owner who removed the person. Sharing it with the team would need a
+  small addition to the record format.
+- **Every member needs a seat,** viewers included (the rest of question 10).
