@@ -1,6 +1,7 @@
 import 'package:desktop_drop/desktop_drop.dart';
 
 import '../../shared/ui.dart';
+import '../vault/vault_actions.dart';
 import 'import_dialog.dart';
 import 'import_draft.dart';
 
@@ -37,7 +38,7 @@ class _ImportDropTargetState extends State<ImportDropTarget> {
     // Not on top of another dialog: one import at a time.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     final files = await ImportDropTarget.read(details.files);
-    if (files.isEmpty || !mounted) return;
+    if (files.isEmpty || !mounted || !canEditFront(context)) return;
     await showImportDialog(context, files: files);
   }
 

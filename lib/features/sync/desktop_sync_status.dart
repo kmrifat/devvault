@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/sync_controller.dart';
+import '../../data/team_vaults.dart';
 import '../../shared/desktop_ui.dart';
 import 'sync_status_chip.dart' show SyncLineState, describeSync, syncShowsTime;
 
@@ -41,7 +41,7 @@ class _DesktopSyncStatusState extends ConsumerState<DesktopSyncStatus> {
   @override
   Widget build(BuildContext context) {
     final colors = context.desktopColors;
-    _ticking(syncShowsTime(ref.watch(syncControllerProvider)));
+    _ticking(syncShowsTime(ref.watch(frontSyncStatusProvider)));
     final line = describeSync(context, ref);
     final (symbol, color) = switch (line.state) {
       SyncLineState.off => (DesktopSymbol.syncOff, colors.secondaryText),

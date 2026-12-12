@@ -6,6 +6,8 @@ import '../../core/shortcuts.dart';
 import '../../data/providers.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_setup.dart';
+import '../../data/team_vaults.dart';
+import '../../data/vault_session.dart';
 import '../../shared/ui.dart';
 import '../settings/open_settings.dart';
 import '../settings/settings_layout.dart';
@@ -27,20 +29,33 @@ enum SyncLineState {
 /// tooltip.
 ({SyncLineState state, String text, VoidCallback? onPressed, String? tooltip})
 describeSync(BuildContext context, WidgetRef ref) {
-  final status = ref.watch(syncControllerProvider);
-  final label = ref.watch(storageLabelProvider);
+  final status = ref.watch(frontSyncStatusProvider);
+  final session = ref.watch(vaultSessionProvider);
+  final team = session is Unlocked && !session.front.isPersonal
+      ? ref
+            .watch(teamVaultsProvider)
+            .where((v) => v.vaultId == session.front.id)
+            .firstOrNull
+      : null;
+  final label = team == null
+      ? ref.watch(storageLabelProvider)
+      : team.setup?.settings.provider.shortLabel;
   final now = ref.watch(clockProvider)();
   String since(DateTime? t) =>
       t == null ? '' : ' · ${SyncStatusChip.ago(t, now)}';
-  void sync() => ref.read(syncControllerProvider.notifier).syncNow();
-  void settings() => openSettings(context, SettingsPane.sync);
+  void sync() => syncFrontNow(ref);
+  // A team vault's storage isn't in Settings, which is the personal vault's:
+  // trying again is what there is to do from here.
+  final settings = team == null
+      ? () => openSettings(context, SettingsPane.sync)
+      : sync;
 
   final (state, text, onPressed, tooltip) = switch (status) {
     SyncOff() => (
       SyncLineState.off,
       'Not syncing',
       settings,
-      'Set up sync storage',
+      team == null ? 'Set up sync storage' : 'No storage on this device',
     ),
     SyncRunning() => (SyncLineState.running, 'Syncing…', null, null),
     SyncIdle(:final conflicts) when conflicts > 0 => (
@@ -126,7 +141,7 @@ class _SyncStatusChipState extends ConsumerState<SyncStatusChip> {
 
   @override
   Widget build(BuildContext context) {
-    final status = ref.watch(syncControllerProvider);
+    final status = ref.watch(frontSyncStatusProvider);
     final line = describeSync(context, ref);
     final (color, icon) = switch (line.state) {
       SyncLineState.off => (BCChipColor.defaultColor, LucideIcons.cloudOff),

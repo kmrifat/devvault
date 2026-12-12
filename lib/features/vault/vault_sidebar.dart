@@ -13,13 +13,13 @@ import '../../data/vault_filter.dart';
 import '../../data/vault_session.dart';
 import '../../shared/desktop_ui.dart';
 import '../../shared/widgets/app_badge.dart';
-import '../../shared/widgets/app_mark.dart';
 import '../settings/open_settings.dart';
 import 'desktop_item_type.dart';
 import 'explorer_tree.dart';
 import 'tree_actions.dart';
 import 'tree_drag.dart';
 import 'vault_actions.dart';
+import 'vault_switcher.dart';
 
 /// Which part of the app the window shows, as the sidebar sees it.
 enum ShellSection { vault, expiry, settings }
@@ -138,7 +138,7 @@ class _VaultSidebarState extends ConsumerState<VaultSidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _VaultHeader(count: index?.items.length ?? 0),
+          const VaultSwitcher(),
           Expanded(
             child: Focus(
               focusNode: _treeFocus,
@@ -218,7 +218,7 @@ class _VaultSidebarState extends ConsumerState<VaultSidebar> {
             ),
           ),
           // Always in view, where Notes keeps New Folder (P7-04).
-          if (index != null)
+          if (index != null && ref.watch(frontEditBlockProvider) == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
               child: _SourceRow(
@@ -987,50 +987,6 @@ class _ItemEnvironment extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// The vault this window shows, with its size. One vault per device in
-/// v1, so there's nothing to switch to yet.
-class _VaultHeader extends StatelessWidget {
-  const _VaultHeader({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.desktopColors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      child: Row(
-        spacing: 10,
-        children: [
-          const AppMark(size: 28),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'DevVault',
-                  style: TextStyle(
-                    fontSize: DesktopMetrics.bodySize,
-                    fontWeight: FontWeight.w600,
-                    color: colors.text,
-                  ),
-                ),
-                Text(
-                  '$count ${count == 1 ? 'item' : 'items'} · this device',
-                  style: TextStyle(
-                    fontSize: DesktopMetrics.secondarySize,
-                    color: colors.secondaryText,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

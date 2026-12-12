@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/providers.dart';
 import '../data/sync_controller.dart';
+import '../data/team_vaults.dart';
 import '../data/vault_session.dart';
 import '../shared/desktop_ui.dart';
 import 'desktop_commands.dart';
@@ -31,7 +32,7 @@ class AppMenus extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unlocked = ref.watch(vaultSessionProvider) is Unlocked;
-    final syncing = ref.watch(syncControllerProvider) is! SyncOff;
+    final syncing = ref.watch(frontSyncStatusProvider) is! SyncOff;
     final macos = DesktopTheme.of(context).kit == DesktopKit.macos;
     return ListenableBuilder(
       listenable: commands,
@@ -51,7 +52,7 @@ class AppMenus extends ConsumerWidget {
             }
           },
           lock: () => ref.read(vaultSessionProvider.notifier).lock(),
-          syncNow: () => ref.read(syncControllerProvider.notifier).syncNow(),
+          syncNow: () => syncFrontNow(ref),
           open: (link) => ref.read(linkOpenerProvider).open(link),
           about: () {
             final context = router.routerDelegate.navigatorKey.currentContext;

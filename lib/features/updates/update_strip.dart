@@ -74,7 +74,7 @@ class UpdateStrip extends ConsumerWidget {
     final checks = ref.watch(settingsProvider.select((s) => s.updateChecks));
     final settings = ref.read(settingsProvider.notifier);
     if (checks == null) {
-      return _Strip(
+      return DesktopStrip(
         text:
             'Check GitHub for new versions of DevVault once a day? Only that '
             'request is sent: no version, device or vault.',
@@ -97,7 +97,7 @@ class UpdateStrip extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final installer = ref.watch(updateInstallerProvider);
-    return _Strip(
+    return DesktopStrip(
       text: [
         'DevVault ${release.version} is available.',
         ?publishedOn(release),
@@ -122,53 +122,6 @@ class UpdateStrip extends ConsumerWidget {
             onPressed: () => startUpdate(context, installer, release),
           ),
       ],
-    );
-  }
-}
-
-class _Strip extends StatelessWidget {
-  const _Strip({required this.text, required this.actions});
-
-  final String text;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.desktopColors;
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.groupBox,
-          border: Border(
-            bottom: BorderSide(color: colors.separator, width: 0.5),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            spacing: 8,
-            children: [
-              DesktopIcon(
-                DesktopSymbol.info,
-                size: 14,
-                color: colors.accentIcon,
-              ),
-              Expanded(
-                child: Text(
-                  text,
-                  style: TextStyle(
-                    fontSize: DesktopMetrics.secondarySize,
-                    color: colors.text,
-                  ),
-                ),
-              ),
-              ...actions,
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
