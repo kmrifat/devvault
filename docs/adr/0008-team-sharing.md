@@ -1,6 +1,6 @@
 # ADR-0008: Team vaults: sharing a whole vault, without a server
 
-- Status: Proposed (2026-12-12, P8-01). Waiting for the owner's review
+- Status: Accepted (2026-12-12, P8-01)
 - Format: `docs/format/SPEC.md` §11
 
 ## Context
@@ -337,39 +337,36 @@ or refuses it.
   verified, AWS S3 and Backblaze B2 haven't been probed yet.
 - The member list is limited to 256 members.
 
-## Open questions for the owner
+## Answers to the open questions
 
-1. **One owner: allowed?** Recommended: allow it, with a standing reminder
-   until there is a second owner, and offer the printed owner at creation.
-   The alternative is to require the printed owner or a second person before
-   the first item can be added.
-2. **Encrypted names: agreed?** (Difference 2.) The cost is that somebody
-   who can't open the VK sees ids and fingerprints, not names.
-3. **Is a viewer role worth shipping** if it is advisory unless the S3 key is
-   read-only? Recommended: ship it, and say exactly that next to it.
-4. **Storage without conditional writes:** refuse team vaults there, as
-   designed, or allow them with a warning as personal sync does?
-   Recommended: refuse.
-5. **S3 keys:** should the app allow handing over the inviter's keys at all,
-   or only explain how to make a key per member? Recommended: allow it with a
-   warning, since a team of two on R2 will otherwise give up.
-6. **The "replace these credentials" list after a removal:** only on the
-   owner's device, or a shared checklist the whole team sees? Shared needs a
-   small addition to the record format.
-7. **Can the app say who changed an item?** Not provably with this design.
-   Signing each record would allow it, at the cost of a signature per record
-   and a larger format change. Recommended: not in P8, and show no names
-   next to changes.
-8. **When a trial or licence doesn't cover a team vault,** it becomes
-   read-only and nobody loses their secrets. Should an owner still be able to
-   **remove a member**? Recommended: yes, always. Otherwise a company whose
-   trial ended can't shut out somebody who left, and the licence would be
-   standing between a user and their security.
-9. **Phones.** Apple and Google have their own rules about unlocking
-   features in an app with something bought outside their stores. These have to
-   be checked against their current text before any phone build carries the
-   team features. Until then: the desktop only? Recommended: yes.
-10. **Who holds the licence?** Per person means a seat for each member. One
-    file for the team, kept encrypted in the team vault so that everybody gets
-    it by sync, or one file per person? Recommended: one per team. And does a
-    `viewer` need a seat?
+The owner accepted the recommendations on 2026-12-12:
+
+1. **One owner is allowed.** The app keeps reminding until there is a second,
+   and offers the printed owner when a vault is created.
+2. **Names are encrypted.** Somebody who can't open the VK sees ids and
+   fingerprints, not names.
+3. **The viewer role ships,** with what it does and doesn't enforce said right
+   next to it.
+4. **Storage without conditional writes can't host a team vault.**
+5. **An inviter may hand over their own S3 keys,** with a warning and the
+   advice to make a key per member.
+6. *See below.*
+7. **Records aren't signed in P8,** so the app shows no names next to changes.
+8. **Removing a member always works,** whatever the state of the licence or
+   trial. Otherwise a licence would stand between a user and their security.
+9. **Team features are on the desktop only,** until somebody has checked
+   Apple's and Google's current rules about features bought outside their
+   stores. Phone builds still open, sync and preserve a personal vault that
+   holds a team identity.
+10. **One licence file per team,** kept encrypted in the team vault so that
+    everybody gets it by sync.
+
+### Defaults the owner can still change
+
+These had no answer. The planning session chose, and nothing in the format
+depends on either:
+
+- **The "replace these credentials" list** (question 6) stays on the device
+  of the owner who removed the person. Sharing it with the team would need a
+  small addition to the record format.
+- **Every member needs a seat,** viewers included (the rest of question 10).
