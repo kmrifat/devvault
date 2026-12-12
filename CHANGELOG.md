@@ -1,18 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.3.2 (not released yet)
 
+Fixes for key rotation and for AI agents on Linux.
+
+- Rotating the vault key no longer loses the file of the other version in
+  an unresolved sync conflict. Before, that file couldn't be opened after a
+  rotation, and was deleted 30 days later. If you rotated the key with an
+  earlier version and the file hasn't been deleted yet, DevVault finds it
+  again. Update every device that syncs the vault: an earlier version can
+  still delete the file.
 - AI agents on Linux no longer depend on `$XDG_RUNTIME_DIR`. DevVault
   serves agents from `/run/user/<uid>`, or from `~/.local/state/devvault`
   (kept private) where there's no runtime directory, and `devvault-mcp`
   finds it the same way. Before, Settings › AI Agents was switched off
   with "Available on macOS for now." when the app didn't get a private
   `$XDG_RUNTIME_DIR`.
-- Rotating the vault key no longer loses the file of the other version in
-  an unresolved sync conflict. Before, that file couldn't be opened after a
-  rotation, and was deleted 30 days later. If you rotated the key with an
-  earlier version and the file hasn't been deleted yet, DevVault finds it
-  again.
 
 ## 1.3.1 (2026-12-02)
 
