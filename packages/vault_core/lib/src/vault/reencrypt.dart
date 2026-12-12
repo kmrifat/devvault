@@ -8,6 +8,7 @@ import '../format/envelope.dart';
 import '../keys/vault_keys.dart';
 import '../model/records.dart';
 import '../store/vault_store.dart';
+import '../sync/sync_state.dart';
 import 'vault.dart';
 
 /// The id the blob [oldId] gets under [newKey] (SPEC §9). Derived, not
@@ -85,21 +86,7 @@ Future<List<String>> reencryptStore(
       if (opened == null || !opened.$2) continue;
       var plaintext = opened.$1;
       if (type == ObjectType.item) {
-        final item = Item.fromJson(jsonDecode(utf8.decode(plaintext)));
-        final moved = item.copyWith(
-          attachments: [
-            for (final a in item.attachments)
-              Attachment(
-                blobId: blobIdAfterRotation(crypto, newKey, a.blobId),
-                filename: a.filename,
-                mime: a.mime,
-                size: a.size,
-                sha256: a.sha256,
-                unknownFields: a.unknownFields,
-              ),
-          ],
-        );
-        plaintext = Uint8List.fromList(encodeRecord(moved));
+        plaintext = _withRotatedBlobs(crypto, newKey, plaintext);
       }
       await store.write(
         type,
@@ -109,4 +96,90 @@ Future<List<String>> reencryptStore(
     }
   }
   return retiredBlobs;
+}
+
+/// An item's plaintext with its attachments pointing at the blobs' ids
+/// under [newKey].
+Uint8List _withRotatedBlobs(
+  VaultCrypto crypto,
+  SecureKey newKey,
+  Uint8List plaintext,
+) {
+  final item = Item.fromJson(jsonDecode(utf8.decode(plaintext)));
+  return Uint8List.fromList(
+    encodeRecord(
+      item.copyWith(
+        attachments: [
+          for (final a in item.attachments)
+            a.withBlobId(blobIdAfterRotation(crypto, newKey, a.blobId)),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Moves the merge bases of [store] to [newKey] too, so that a three-way
+/// merge still works after a team vault's key changed (SPEC §11.10). Run
+/// before [reencryptStore]: a record that equals its base gets the same new
+/// bytes as its base, and so still counts as unchanged.
+Future<void> reencryptBases(
+  VaultCrypto crypto,
+  VaultStore store, {
+  required String vaultId,
+  required SecureKey oldKey,
+  required SecureKey newKey,
+}) async {
+  final bases = SyncStateStore(store);
+  for (final key in await bases.baseKeys()) {
+    final slot = recordSlotOf(key);
+    if (slot == null) continue;
+    final (type, id) = slot;
+    final base = (await bases.base(key))!;
+    final place = ObjectSlot(vaultId: vaultId, objectId: id, type: type);
+    final Uint8List plaintext;
+    try {
+      plaintext = Envelope.open(
+        crypto,
+        slot: place,
+        key: oldKey,
+        envelope: base,
+      );
+    } on DecryptionFailed {
+      continue; // moved before a crash, or never readable
+    }
+    final moved = Envelope.seal(
+      crypto,
+      slot: place,
+      key: newKey,
+      plaintext: type == ObjectType.item
+          ? _withRotatedBlobs(crypto, newKey, plaintext)
+          : plaintext,
+    );
+    final local = await store.read(type, id);
+    await bases.putBase(key, moved);
+    if (local != null && sameBytes(local, base)) {
+      await store.write(type, id, moved);
+    }
+  }
+}
+
+/// `items/<id>.enc` to (item, id), for records only; null for anything else.
+(ObjectType, String)? recordSlotOf(String key) {
+  final parts = key.split('/');
+  if (parts.length != 2 || !parts[1].endsWith('.enc')) return null;
+  final id = parts[1].substring(0, parts[1].length - 4);
+  if (!isCanonicalUuid(id)) return null;
+  for (final type in OpenVault.recordTypes) {
+    if (type.folder == parts[0]) return (type, id);
+  }
+  return null;
+}
+
+bool sameBytes(List<int>? a, List<int>? b) {
+  if (a == null || b == null) return a == b;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

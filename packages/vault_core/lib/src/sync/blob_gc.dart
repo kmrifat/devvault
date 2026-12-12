@@ -39,7 +39,7 @@ class BlobCollector {
   }) : stateStore = stateStore ?? SyncStateStore(vault.store),
        _now = now ?? DateTime.now;
 
-  final Vault vault;
+  final OpenVault vault;
   final StorageBackend? backend;
   final SyncStateStore stateStore;
   final String rootPrefix;

@@ -139,6 +139,41 @@ class TeamRotation {
     }
   }
 
+  /// Moves this device to [next], a verified `vault.json` with another key
+  /// that an owner put in the bucket; [newKey] is that key, opened with this
+  /// member's own wrap. Takes ownership of [newKey]. It is committed by
+  /// nature: all that is left is [finish].
+  static Future<TeamRotation> adopt(
+    VaultCrypto crypto, {
+    required VaultStore store,
+    required TeamVaultHeader header,
+    required SecureKey vaultKey,
+    required TeamVaultHeader next,
+    required SecureKey newKey,
+  }) async {
+    final vaultJson = VaultCrypto.utf8Bytes(next.toJsonString());
+    await store.writeJournal(
+      _sealJournal(
+        crypto,
+        header,
+        vaultKey,
+        newKey,
+        vaultJson,
+        committed: true,
+      ),
+    );
+    return TeamRotation._(
+      crypto,
+      store,
+      vaultKey.copy(),
+      newKey,
+      vaultJson,
+      next,
+      true,
+      header,
+    );
+  }
+
   /// The unfinished rotation in [store], or null. [header] is the local
   /// `vault.json` and [vaultKey] its key.
   ///
@@ -190,8 +225,11 @@ class TeamRotation {
       }
       final next = TeamVaultHeader.parse(source)
         ..verify(crypto, vaultId: header.vaultId, pin: header.pin);
-      if (next.current.version != header.current.version + 1 ||
-          next.current.vkId != VaultKeys.vkId(crypto, newKey)) {
+      // Another owner's rotation can be several versions ahead.
+      final follows = committed
+          ? next.current.version > header.current.version
+          : next.current.version == header.current.version + 1;
+      if (!follows || next.current.vkId != VaultKeys.vkId(crypto, newKey)) {
         throw const VaultFormatException('rotation journal does not match');
       }
       return TeamRotation._(
@@ -235,6 +273,13 @@ class TeamRotation {
       );
       _committed = true;
     }
+    await reencryptBases(
+      _crypto,
+      _store,
+      vaultId: next.vaultId,
+      oldKey: _oldKey,
+      newKey: _newKey,
+    );
     final retired = await reencryptStore(
       _crypto,
       _store,

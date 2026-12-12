@@ -53,7 +53,9 @@ class SyncState {
   /// Every object as of the last successful sync.
   final Map<String, SyncedObject> remote;
 
-  /// Local changes not pushed yet.
+  /// Records to push although they equal their base: after a team vault's
+  /// key changed, the ones the bucket still has under the old key (SPEC
+  /// §11.10).
   final Set<String> dirty;
 
   DateTime? lastSync;
@@ -153,6 +155,19 @@ class SyncStateStore {
 
   Future<void> putBase(String key, Uint8List ciphertext) =>
       _write(_baseFile(key), ciphertext);
+
+  /// The keys that have a base, sorted.
+  Future<List<String>> baseKeys() async {
+    final dir = Directory('${root.path}/base');
+    if (!dir.existsSync()) return const [];
+    return [
+      await for (final f in dir.list(recursive: true))
+        if (f is File && !f.path.endsWith('.tmp'))
+          f.path
+              .substring(dir.path.length + 1)
+              .replaceAll(Platform.pathSeparator, '/'),
+    ]..sort();
+  }
 
   Future<void> deleteBase(String key) async {
     final file = _baseFile(key);

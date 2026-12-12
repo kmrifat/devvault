@@ -7,6 +7,8 @@ import 'package:meta/meta.dart';
 
 import '../format/envelope.dart';
 import '../format/vault_header.dart';
+import '../team/member_list.dart';
+import '../team/team_format.dart';
 import '../team/team_vault_header.dart';
 
 /// One vault on local disk, in the SPEC §3 layout:
@@ -80,6 +82,21 @@ class VaultStore {
     utf8.encode(header.toJsonString()),
     VaultHeader.fileName,
   );
+
+  /// This device's pin for a team vault (SPEC §11.8). Next to the
+  /// `<vault_id>/` folder, never synced, and apart from the local
+  /// `vault.json`: the pin moves as soon as a newer list is verified.
+  File get _pinFile => File('${root.path}.pin.json');
+
+  Future<MemberListPin?> readPin() async {
+    if (!await _pinFile.exists()) return null;
+    return MemberListPin.fromJson(
+      TeamFormat.decodeJson(await _pinFile.readAsBytes(), 'pin'),
+    );
+  }
+
+  Future<void> writePin(MemberListPin pin) =>
+      _writeAtomically(_pinFile, TeamFormat.encodeJson(pin.toJson()), '../pin');
 
   /// Device-local rotation journal. It sits next to the `<vault_id>/`
   /// folder, not inside it, so it is never synced (SPEC §3).

@@ -132,6 +132,16 @@ class Attachment {
     );
   }
 
+  /// The same file under another blob id.
+  Attachment withBlobId(String blobId) => Attachment(
+    blobId: blobId,
+    filename: filename,
+    mime: mime,
+    size: size,
+    sha256: sha256,
+    unknownFields: unknownFields,
+  );
+
   Map<String, Object?> toJson() => {
     ...unknownFields,
     'blob_id': blobId,
