@@ -792,6 +792,9 @@ type `team_identity` with one extra top-level field:
 - Two devices that were offline can each create one. Both are kept and both
   work. New join requests use the one with the lowest `created_at`, then the
   lowest `id`.
+- The key of a printed owner (below) that is typed into a client becomes one
+  more `team_identity` item. A client tries every identity it has when it
+  opens a team vault; it is in the member list with one of them.
 - An `identity` without a `seed` of exactly 32 bytes makes the item
   unreadable as an identity. The client reports it and MUST NOT replace it.
 
