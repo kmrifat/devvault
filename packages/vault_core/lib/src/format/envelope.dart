@@ -15,15 +15,18 @@ enum ObjectType {
   tombstone(0x04, 'tombstone', 'tombstones'),
   vkWrapPassword(0x05, 'vk_wrap_password', null),
   vkWrapRecovery(0x06, 'vk_wrap_recovery', null),
-  organization(0x07, 'organization', 'organizations');
+  organization(0x07, 'organization', 'organizations'),
+
+  /// The names in a team vault's member list (SPEC §11.6).
+  memberNames(0x08, 'member_names', null);
 
   const ObjectType(this.code, this.wireName, this.folder);
 
   final int code;
   final String wireName;
 
-  /// The folder these objects live in, or `null` for the wrapped keys,
-  /// which live in `vault.json`.
+  /// The folder these objects live in, or `null` for the wrapped keys and
+  /// member names, which live in `vault.json`.
   final String? folder;
 }
 

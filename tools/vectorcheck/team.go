@@ -6,11 +6,14 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -122,6 +125,125 @@ func openWrap(id identity, vaultID, memberID, wantVkID string, wrapped []byte) (
 	return vk, nil
 }
 
+type signedList struct {
+	List      []byte `json:"list"`
+	Signature []byte `json:"signature"`
+}
+
+type member struct {
+	ID      string `json:"id"`
+	Role    string `json:"role"`
+	AddedAt string `json:"added_at"`
+	publicKeys
+}
+
+type memberList struct {
+	Schema   int      `json:"schema"`
+	VaultID  string   `json:"vault_id"`
+	Version  int      `json:"version"`
+	VkID     string   `json:"vk_id"`
+	SignedBy string   `json:"signed_by"`
+	SignedAt string   `json:"signed_at"`
+	Members  []member `json:"members"`
+	Names    []byte   `json:"names"`
+}
+
+type pin struct {
+	Version  int      `json:"version"`
+	ListHash string   `json:"list_hash"`
+	Owners   [][]byte `json:"owners"`
+}
+
+func (l memberList) owners() [][]byte {
+	var keys [][]byte
+	for _, m := range l.Members {
+		if m.Role == "owner" {
+			keys = append(keys, m.SignPublic)
+		}
+	}
+	return keys
+}
+
+func (l memberList) signKeyOf(id string) []byte {
+	for _, m := range l.Members {
+		if m.ID == id {
+			return m.SignPublic
+		}
+	}
+	return nil
+}
+
+var (
+	errMalformed  = errors.New("malformed")
+	errUntrusted  = errors.New("untrusted")
+	errRolledBack = errors.New("rolledBack")
+	errForked     = errors.New("forked")
+)
+
+// SPEC §11.6
+func parseList(data []byte, vaultID string) (memberList, error) {
+	var l memberList
+	if json.Unmarshal(data, &l) != nil || l.Schema != 1 || l.VaultID != vaultID || l.Version < 1 ||
+		len(l.VkID) != 64 || len(l.Members) < 1 || len(l.Members) > 256 || len(l.owners()) == 0 {
+		return l, errMalformed
+	}
+	seen := map[string]bool{}
+	for _, m := range l.Members {
+		if len(m.SignPublic) != 32 || len(m.BoxPublic) != 32 ||
+			seen["id"+m.ID] || seen["sign"+string(m.SignPublic)] || seen["box"+string(m.BoxPublic)] {
+			return l, errMalformed
+		}
+		seen["id"+m.ID], seen["sign"+string(m.SignPublic)], seen["box"+string(m.BoxPublic)] = true, true, true
+	}
+	return l, nil
+}
+
+func listHash(list []byte) string { return hexSHA256(list) }
+
+func listSignedBy(s signedList, key []byte) bool {
+	return ed25519.Verify(key, append([]byte(teamLabel+"/member-list\n"), s.List...), s.Signature)
+}
+
+// SPEC §11.8: the walk from a pin to the current list.
+func verifyLists(vaultID string, lists []signedList, p pin) (memberList, error) {
+	trusted, last := p.Owners, 0
+	var current memberList
+	var previous *memberList
+	for _, s := range lists {
+		l, err := parseList(s.List, vaultID)
+		if err != nil || l.Version <= last || len(s.Signature) != 64 {
+			return l, errMalformed
+		}
+		last, current = l.Version, l
+		if l.Version < p.Version {
+			continue
+		}
+		if l.Version == p.Version {
+			if listHash(s.List) != p.ListHash {
+				return l, errForked
+			}
+		} else {
+			var signer []byte
+			for _, key := range trusted {
+				if listSignedBy(s, key) {
+					signer = key
+				}
+			}
+			if signer == nil || previous != nil && !bytes.Equal(previous.signKeyOf(l.SignedBy), signer) {
+				return l, errUntrusted
+			}
+		}
+		trusted, previous = l.owners(), &l
+	}
+	if last == 0 {
+		return current, errMalformed
+	}
+	if last < p.Version {
+		return current, errRolledBack
+	}
+	return current, nil
+}
+
 type teamVectors struct {
 	Identities []struct {
 		Name        string `json:"name"`
@@ -140,6 +262,24 @@ type teamVectors struct {
 		Wrapped  []byte `json:"wrapped"`
 		Vk       []byte `json:"vk"`
 	} `json:"member_wraps"`
+	MemberList struct {
+		VaultID string `json:"vault_id"`
+		Vk      []byte `json:"vk"`
+		signedList
+		ListHash              string            `json:"list_hash"`
+		SignedByIdentity      int               `json:"signed_by_identity"`
+		VaultName             string            `json:"vault_name"`
+		Names                 map[string]string `json:"names"`
+		Invitation            string            `json:"invitation"`
+		InvitationFingerprint string            `json:"invitation_fingerprint"`
+	} `json:"member_list"`
+	MemberListChains []struct {
+		About       string       `json:"about"`
+		VaultID     string       `json:"vault_id"`
+		Pin         pin          `json:"pin"`
+		MemberLists []signedList `json:"member_lists"`
+		Result      string       `json:"result"`
+	} `json:"member_list_chains"`
 }
 
 func checkTeam(dir string) {
@@ -150,6 +290,7 @@ func checkTeam(dir string) {
 	}
 	checkIdentities(v)
 	checkMemberWraps(v)
+	checkMemberLists(v)
 }
 
 func checkIdentities(v teamVectors) {
@@ -198,4 +339,69 @@ func checkMemberWraps(v teamVectors) {
 		fail("member_wraps needs wraps that open and wraps that don't")
 	}
 	ok("member wraps (%d, %d refused)", len(v.MemberWraps), len(v.MemberWraps)-opened)
+}
+
+func hexSHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// SPEC §11.6: the names sealed in a list.
+func openNames(l memberList, vk []byte) (string, map[string]string) {
+	var names struct {
+		Vault   string            `json:"vault"`
+		Members map[string]string `json:"members"`
+	}
+	must(0, json.Unmarshal(must(openEnvelope(vk, l.VaultID, l.VaultID, "member_names", l.Names)), &names))
+	return names.Vault, names.Members
+}
+
+func checkMemberLists(v teamVectors) {
+	one := v.MemberList
+	signer := deriveIdentity(v.Identities[one.SignedByIdentity].Seed)
+	if !listSignedBy(one.signedList, signer.signPublic()) || listHash(one.List) != one.ListHash {
+		fail("member list signature or hash")
+	}
+	if !bytes.Equal(ed25519.Sign(signer.sign, append([]byte(teamLabel+"/member-list\n"), one.List...)), one.Signature) {
+		fail("member list: signing it again")
+	}
+	l := must(parseList(one.List, one.VaultID))
+	if vkID(one.Vk) != l.VkID || !bytes.Equal(l.signKeyOf(l.SignedBy), signer.signPublic()) {
+		fail("member list vk_id or signed_by")
+	}
+	if vault, names := openNames(l, one.Vk); vault != one.VaultName || !reflect.DeepEqual(names, one.Names) {
+		fail("member names")
+	}
+
+	payload := must(base64.RawURLEncoding.DecodeString(strings.TrimPrefix(one.Invitation, "devvault-team:1:")))
+	var invitation struct {
+		VaultID string `json:"vault_id"`
+		pin
+	}
+	must(0, json.Unmarshal(payload, &invitation))
+	if invitation.VaultID != one.VaultID || invitation.Version != l.Version || invitation.ListHash != one.ListHash ||
+		!reflect.DeepEqual(invitation.Owners, l.owners()) ||
+		fingerprint("invitation", payload) != one.InvitationFingerprint {
+		fail("invitation")
+	}
+	ok("member list: signature, names, invitation")
+
+	results := map[string]bool{}
+	for _, c := range v.MemberListChains {
+		current, err := verifyLists(c.VaultID, c.MemberLists, c.Pin)
+		got := strconv.Itoa(current.Version)
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.Result {
+			fail("member lists %q: %s, want %s", c.About, got, c.Result)
+		}
+		results[got] = true
+	}
+	for _, want := range []string{"1", "3", "untrusted", "rolledBack", "forked"} {
+		if !results[want] {
+			fail("member_list_chains has no case that gives %s", want)
+		}
+	}
+	ok("member list chains (%d)", len(v.MemberListChains))
 }

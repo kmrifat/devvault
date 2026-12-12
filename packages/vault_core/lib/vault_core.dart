@@ -30,7 +30,9 @@ export 'src/sync/storage_capabilities.dart';
 export 'src/sync/sync_engine.dart';
 export 'src/sync/sync_state.dart';
 export 'src/team/identity_keys.dart';
+export 'src/team/invitation.dart';
 export 'src/team/join_request.dart';
+export 'src/team/member_list.dart';
 export 'src/team/member_wrap.dart';
 export 'src/vault/vault.dart';
 

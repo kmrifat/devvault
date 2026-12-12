@@ -1189,5 +1189,10 @@ Test vectors are in `docs/format/vectors/team.json`:
   request (steps 2 and 3).
 - `member_wraps`: wraps that open and wraps that don't, with the key inside
   or `null` (step 5).
+- `member_list`: one signed list with its hash, names and invitation (steps 3
+  and 6).
+- `member_list_chains`: what a reader with a given pin makes of a given
+  `member_lists`: the current version, `untrusted`, `rolledBack` or `forked`
+  (step 4).
 
-The other steps get theirs with the PRs that implement them (PLAN P8-04…P8-06).
+The complete team vault comes with the rotation (PLAN P8-06).
