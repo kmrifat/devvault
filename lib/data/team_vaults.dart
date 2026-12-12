@@ -14,7 +14,9 @@ import 'vault_session.dart';
 
 /// Whether this build opens team vaults. Off in the public app, which still
 /// keeps the items a team build leaves in a personal vault (ADR-0008).
-final teamVaultsEnabledProvider = Provider<bool>((ref) => false);
+final teamVaultsEnabledProvider = Provider<bool>(
+  (ref) => ref.watch(teamFeaturesProvider.select((f) => f.isAvailable)),
+);
 
 /// The team vaults on this device, next to `vaults/` and never in it:
 /// released versions open whatever comes first there (ADR-0008).

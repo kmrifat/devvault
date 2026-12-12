@@ -96,9 +96,10 @@ class VaultReadOnly implements Exception {
 }
 
 /// Why [vault] can't be edited, or null when it can.
-String? editBlockOf(OpenVault vault) => switch (vault) {
+String? editBlockOf(OpenVault vault, EditPolicy policy) => switch (vault) {
   TeamVault(canEdit: false) =>
     'You’re a viewer in this vault. An owner can change that.',
+  final TeamVault team => policy.readOnlyReason(team),
   _ => null,
 };
 
@@ -106,7 +107,11 @@ String? editBlockOf(OpenVault vault) => switch (vault) {
 final editBlockProvider = Provider.family<String?, String>((ref, vaultId) {
   final session = ref.watch(vaultSessionProvider);
   final vault = session is Unlocked ? session.entry(vaultId)?.vault : null;
-  return vault == null ? null : editBlockOf(vault);
+  final policy = ref.watch(editPolicyProvider);
+  void changed() => ref.invalidateSelf();
+  policy.addListener(changed);
+  ref.onDispose(() => policy.removeListener(changed));
+  return vault == null ? null : editBlockOf(vault, policy);
 });
 
 /// [editBlockProvider] for the vault in front.
@@ -347,7 +352,8 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
     Future<T> Function(OpenVault vault, VaultIndex index) action,
   ) async {
     final entry = _unlocked.front;
-    if (editBlockOf(entry.vault) case final reason?) {
+    if (editBlockOf(entry.vault, ref.read(editPolicyProvider))
+        case final reason?) {
       throw VaultReadOnly(reason);
     }
     return exclusive(() async {

@@ -33,6 +33,16 @@ and exported here under `desktop/`.
 | N09 | AI agent asks for secrets (sheet): reason, items, where the values go (P5-05). Drawn in code first, not yet in `DevVault.fig` | [png](../../screenshots/N09-agent-reveal-light.png) | [png](../../screenshots/N09-agent-command.png) |
 | N09b | AI agent asks to connect (sheet) | [png](../../screenshots/N09b-agent-pair-light.png) | |
 
+### P8 team vaults
+
+Drawn in code first, not yet in `DevVault.fig`. The frames of the team
+screens themselves (T02 on) are in the private repository (ADR-0008 §12).
+
+| Frame | Screen | Light | Dark |
+|---|---|---|---|
+| T01 | Vault switcher: the sidebar's header names the vault in front, with its members, and drops the list of vaults | [png](../../screenshots/T01-vault-switcher-light.png) | [png](../../screenshots/T01-vault-switcher.png) |
+| T01b | A vault this person may only read: why, under the toolbar; nothing that edits | [png](../../screenshots/T01b-vault-viewer-light.png) | |
+
 ### P7 feedback round
 
 The changes from developer feedback on 1.0.1 (docs/PLAN.md › P7) were

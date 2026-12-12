@@ -30,6 +30,11 @@ class TeamFixture {
 
   List<Override> get overrides => [
     teamVaultsEnabledProvider.overrideWithValue(true),
+    ...storage,
+  ];
+
+  /// The bucket and keychain only, for tests that plug in team features.
+  List<Override> get storage => [
     credentialStoreProvider.overrideWithValue(credentials),
     storageBackendFactoryProvider.overrideWithValue((_, _) => bucket),
     storageProbeProvider.overrideWithValue(
