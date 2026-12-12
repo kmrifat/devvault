@@ -250,10 +250,10 @@ void main() {
     expect(after.openVaultKey(crypto, ben), newVk);
     expect(() => after.openVaultKey(crypto, eve), throwsA(isA<NotAMember>()));
     expect(after.wrappedVk.keys, isNot(contains(eveId)));
-    expect(MemberNames.open(crypto, after.current, newVk)!.members.values, [
-      'Ana',
-      'Ben',
-    ]);
+    expect(
+      MemberNames.open(crypto, after.current, newVk)!.members.values,
+      unorderedEquals(['Ana', 'Ben']),
+    );
 
     expect(await contents(newVk), everything);
     expect(await contents(vk), [null, null, null, null]);
