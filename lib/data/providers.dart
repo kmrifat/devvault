@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:cred_parsers/cred_parsers.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show ChangeNotifier, visibleForTesting;
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vault_core/vault_core.dart';
@@ -11,6 +11,8 @@ import 'agent_clients.dart';
 import '../services/clipboard_guard.dart';
 import '../services/biometric_key_store.dart';
 import '../services/credential_store.dart';
+
+import '../app/team_features.dart';
 import 'app_settings.dart';
 import '../services/file_export.dart';
 import '../services/file_import.dart';
@@ -287,3 +289,30 @@ final updateInstallerProvider = Provider<UpdateInstaller?>((ref) => null);
 final updateStatusFileProvider = Provider<UpdateStatusFile>(
   (ref) => UpdateStatusFile(ref.watch(appSupportDirProvider)),
 );
+
+/// The team screens, in builds that have them (ADR-0008 §12). An official
+/// build overrides this; on its own the app offers none.
+final teamFeaturesProvider = Provider<TeamFeatures>(
+  (ref) => const NoTeamFeatures(),
+);
+
+/// A rule from outside the vault for which team vaults can be edited, set by
+/// a team build. The session asks it before every change. It is an object of
+/// its own, not a provider that could depend on the session it guards.
+class EditPolicy extends ChangeNotifier {
+  String? Function(TeamVault vault)? _readOnlyReason;
+
+  /// Why [vault] can't be edited, for the user, or null when it can.
+  String? readOnlyReason(TeamVault vault) => _readOnlyReason?.call(vault);
+
+  set rule(String? Function(TeamVault vault)? rule) {
+    _readOnlyReason = rule;
+    notifyListeners();
+  }
+}
+
+final editPolicyProvider = Provider<EditPolicy>((ref) {
+  final policy = EditPolicy();
+  ref.onDispose(policy.dispose);
+  return policy;
+});

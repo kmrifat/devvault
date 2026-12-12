@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:vault_core/vault_core.dart';
 
 import '../../app/routes.dart';
+import '../../data/providers.dart';
 import '../../data/team_vaults.dart';
 import '../../data/vault_session.dart';
 import '../../shared/desktop_ui.dart';
@@ -20,12 +21,9 @@ void showVault(BuildContext context, WidgetRef ref, String vaultId) {
 
 /// The top of the sidebar: which vault is in front and how many items it
 /// has. With more than one vault, or something to do with vaults
-/// ([actions]), it drops a menu to change vaults.
+/// (`TeamFeatures.vaultActions`), it drops a menu to change vaults.
 class VaultSwitcher extends ConsumerStatefulWidget {
-  const VaultSwitcher({super.key, this.actions = const []});
-
-  /// Commands under the list of vaults.
-  final List<DesktopMenuAction> actions;
+  const VaultSwitcher({super.key});
 
   @override
   ConsumerState<VaultSwitcher> createState() => _VaultSwitcherState();
@@ -43,7 +41,10 @@ class _VaultSwitcherState extends ConsumerState<VaultSwitcher> {
     final vaults = open?.vaults ?? const <VaultEntry>[];
     final count = front?.index.items.length ?? 0;
     final items = '$count ${count == 1 ? 'item' : 'items'}';
-    final hasMenu = vaults.length > 1 || widget.actions.isNotEmpty;
+    final actions = front == null
+        ? const <DesktopMenuAction>[]
+        : ref.watch(teamFeaturesProvider).vaultActions(context, ref);
+    final hasMenu = vaults.length > 1 || actions.isNotEmpty;
 
     const padding = EdgeInsets.fromLTRB(16, 4, 16, 12);
     final header = Row(
@@ -108,7 +109,7 @@ class _VaultSwitcherState extends ConsumerState<VaultSwitcher> {
                 () => showVault(context, ref, vault.id),
                 macSymbol: vault.id == front.id ? 'checkmark' : null,
               ),
-            ...widget.actions,
+            ...actions,
           ],
           child: Semantics(
             button: true,
@@ -141,7 +142,20 @@ class VaultStrip extends ConsumerWidget {
         .where((v) => v.vaultId == session.front.id)
         .firstOrNull;
     final text = state?.problem?.message ?? ref.watch(frontEditBlockProvider);
-    if (text == null) return const SizedBox.shrink();
-    return DesktopStrip(text: text, actions: const []);
+    final features = ref.watch(teamFeaturesProvider);
+    final notice = state == null ? null : features.notice(context, ref, state);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (text != null)
+          DesktopStrip(
+            text: text,
+            actions: state?.problem == null
+                ? const []
+                : features.problemActions(context, ref, state!),
+          ),
+        ?notice,
+      ],
+    );
   }
 }

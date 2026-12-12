@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vault_core/vault_core.dart';
 
+import '../../data/providers.dart';
 import '../../data/vault_filter.dart';
 import '../../data/vault_session.dart';
 import '../../shared/desktop_ui.dart';
@@ -26,6 +27,7 @@ List<DesktopMenuAction> itemMenu(
       () => moveItemTo(context, ref, item),
     ),
   ],
+  ...ref.read(teamFeaturesProvider).itemActions(context, ref, item),
   DesktopMenuAction(
     'Delete item…',
     macSymbol: 'trash',

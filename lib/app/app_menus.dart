@@ -61,10 +61,20 @@ class AppMenus extends ConsumerWidget {
             }
           },
           commands: commands,
+          vaultActions: !unlocked ? const [] : _vaultActions(ref),
         ),
         child: child,
       ),
     );
+  }
+
+  /// The team build's commands about vaults; their sheets open over the
+  /// window.
+  List<DesktopMenuAction> _vaultActions(WidgetRef ref) {
+    final context = router.routerDelegate.navigatorKey.currentContext;
+    return context == null
+        ? const []
+        : ref.watch(teamFeaturesProvider).vaultActions(context, ref);
   }
 
   /// The pages Help opens: the project's README, the AI agents guide
@@ -95,6 +105,7 @@ class AppMenus extends ConsumerWidget {
     required void Function(Uri link) open,
     required VoidCallback about,
     required DesktopCommands commands,
+    List<DesktopMenuAction> vaultActions = const [],
   }) {
     VoidCallback? whenUnlocked(VoidCallback? action) =>
         unlocked ? action : null;
@@ -226,6 +237,9 @@ class AppMenus extends ConsumerWidget {
           'Expiry',
           onSelected: whenUnlocked(() => go(Routes.expiry)),
         ),
+        if (vaultActions.isNotEmpty) const DesktopMenuDivider(),
+        for (final action in vaultActions)
+          DesktopMenuItem(action.label, onSelected: action.onSelected),
       ]),
       if (macos)
         const DesktopMenu('Window', [
