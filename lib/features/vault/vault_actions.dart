@@ -12,12 +12,31 @@ import '../import/import_dialog.dart';
 import '../item_editor/item_editor.dart';
 import 'organization_sheet.dart';
 
+/// Whether the vault in front can be edited; says why not when it can't.
+/// Everything that changes the vault starts here, whichever button, menu,
+/// key or drop asked for it.
+bool canEditFront(BuildContext context) {
+  final reason = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(frontEditBlockProvider);
+  if (reason == null) return true;
+  showAppToast(
+    context,
+    BCToastData(title: 'This vault is read-only', description: reason),
+  );
+  return false;
+}
+
 /// Opens the import dialog (design frame D04) for files the user chooses.
-Future<void> openImport(BuildContext context) => showImportDialog(context);
+Future<void> openImport(BuildContext context) async {
+  if (canEditFront(context)) await showImportDialog(context);
+}
 
 /// Swaps [item]'s file for a new one, keeping the item (P4-04).
-Future<void> replaceFile(BuildContext context, Item item) =>
-    showReplaceFileDialog(context, item);
+Future<void> replaceFile(BuildContext context, Item item) async {
+  if (canEditFront(context)) await showReplaceFileDialog(context, item);
+}
 
 /// Saves [attachment] of [item] to a file the user picks, byte for byte
 /// (P1-19, [exportAttachment]).
@@ -36,6 +55,7 @@ Future<void> createItem(
   String? app,
   ItemType type = ItemType.genericSecret,
 }) async {
+  if (!canEditFront(context)) return;
   String? place(String? value) => value == VaultFilter.none ? null : value;
   final id = await showItemEditor(
     context,
@@ -56,11 +76,13 @@ Future<void> createSecureNote(
 }) => createItem(context, filter, app: app, type: ItemType.secureNote);
 
 /// Opens the form for [item].
-Future<void> editItem(BuildContext context, Item item) =>
-    showItemEditor(context, item: item);
+Future<void> editItem(BuildContext context, Item item) async {
+  if (canEditFront(context)) await showItemEditor(context, item: item);
+}
 
 /// Asks, then deletes [item] and clears the selection.
 Future<void> deleteItem(BuildContext context, WidgetRef ref, Item item) async {
+  if (!canEditFront(context)) return;
   final confirmed = await showConfirmDialog(
     context,
     title: 'Delete “${item.title}”?',
@@ -89,13 +111,15 @@ Future<void> deleteItem(BuildContext context, WidgetRef ref, Item item) async {
 /// Opens the form for a new app, in [organization] when started from one,
 /// and shows it once saved.
 Future<void> createApp(BuildContext context, {String? organization}) async {
+  if (!canEditFront(context)) return;
   final id = await showAppEditor(context, organization: organization);
   if (id != null && context.mounted) context.go(Routes.vault(app: id));
 }
 
 /// Opens the form for [app].
-Future<void> editApp(BuildContext context, AppRecord app) =>
-    showAppEditor(context, app: app);
+Future<void> editApp(BuildContext context, AppRecord app) async {
+  if (canEditFront(context)) await showAppEditor(context, app: app);
+}
 
 /// Asks, then deletes [app]. Its [itemCount] items stay in the vault,
 /// under "No app".
@@ -105,6 +129,7 @@ Future<void> deleteApp(
   AppRecord app, {
   required int itemCount,
 }) async {
+  if (!canEditFront(context)) return;
   final confirmed = await showConfirmDialog(
     context,
     title: 'Delete “${app.name}”?',
@@ -136,6 +161,7 @@ Future<void> moveItem(
   Item item,
   TreePlace place,
 ) async {
+  if (!canEditFront(context)) return;
   final session = ref.read(vaultSessionProvider);
   if (session is! Unlocked) return;
   // As stored now: a sync may have changed it since the drag began.
@@ -170,6 +196,7 @@ Future<void> moveApp(
   AppRecord app,
   String? organization,
 ) async {
+  if (!canEditFront(context)) return;
   final session = ref.read(vaultSessionProvider);
   if (session is! Unlocked) return;
   // As stored now: a sync may have changed it since the drag began.
@@ -209,6 +236,7 @@ Future<void> editOrganization(
   WidgetRef ref,
   String organization,
 ) async {
+  if (!canEditFront(context)) return;
   final session = ref.read(vaultSessionProvider);
   if (session is! Unlocked) return;
   final before = organizationNotes(session.index, organization) ?? '';
@@ -248,6 +276,7 @@ Future<void> editOrganization(
 /// has just lists that organization (and adds the notes to it when it had
 /// none).
 Future<void> createOrganization(BuildContext context, WidgetRef ref) async {
+  if (!canEditFront(context)) return;
   final draft = await showOrganizationSheet(context);
   if (draft == null || !context.mounted) return;
   final session = ref.read(vaultSessionProvider);
@@ -273,6 +302,7 @@ Future<void> deleteOrganization(
   String organization, {
   required int appCount,
 }) async {
+  if (!canEditFront(context)) return;
   final confirmed = await showConfirmDialog(
     context,
     title: 'Delete “$organization”?',

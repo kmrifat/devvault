@@ -51,10 +51,17 @@ class DesktopInspector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(vaultSessionProvider);
     if (session is! Unlocked) return const SizedBox.shrink();
+    final canEdit = ref.watch(frontEditBlockProvider) == null;
     final id = itemId;
     if (id == null) {
       // The largest pane, empty: say how to add something too (P7-04).
       final filter = VaultFilter.fromUri(GoRouterState.of(context).uri);
+      if (!canEdit) {
+        return const _Placeholder(
+          title: 'No item selected',
+          description: 'Pick an item to see its fields and files.',
+        );
+      }
       return _Placeholder(
         title: 'No item selected',
         description: 'Pick an item to see its fields and files, or add one.',
@@ -144,7 +151,9 @@ class DesktopInspector extends ConsumerWidget {
                         item: item,
                         attachment: attachment,
                         canReplace:
-                            !item.isReadOnly && item.attachments.length == 1,
+                            canEdit &&
+                            !item.isReadOnly &&
+                            item.attachments.length == 1,
                       ),
                   ],
                 ),
@@ -314,6 +323,7 @@ class _Header extends ConsumerWidget {
     ].join(' › ');
     final path = place.isEmpty ? item.typeLabel : '${item.typeLabel} · $place';
     final file = item.attachments.firstOrNull;
+    final canEdit = ref.watch(frontEditBlockProvider) == null;
 
     // Each button its own node, so screen readers (and tests) find it by
     // its label alone.
@@ -358,7 +368,7 @@ class _Header extends ConsumerWidget {
               onPressed: () => exportFile(context, ref, item, file),
             ),
           ),
-        if (!item.isReadOnly)
+        if (canEdit && !item.isReadOnly)
           button(
             DesktopButton(
               label: 'Edit',
@@ -367,7 +377,7 @@ class _Header extends ConsumerWidget {
           ),
         // The File box offers Replace… for an item's one file; with more,
         // replacing (all of them, with one file) lives up here.
-        if (!item.isReadOnly && item.attachments.length > 1)
+        if (canEdit && !item.isReadOnly && item.attachments.length > 1)
           button(
             DesktopButton(
               label: 'Replace files…',
@@ -376,12 +386,13 @@ class _Header extends ConsumerWidget {
           ),
         // Delete by its own symbol: a ⋯ menu held only this and Replace
         // file… before.
-        DesktopSymbolButton(
-          symbol: DesktopSymbol.delete,
-          label: 'Delete item…',
-          destructive: true,
-          onPressed: () => deleteItem(context, ref, item),
-        ),
+        if (canEdit)
+          DesktopSymbolButton(
+            symbol: DesktopSymbol.delete,
+            label: 'Delete item…',
+            destructive: true,
+            onPressed: () => deleteItem(context, ref, item),
+          ),
       ],
     );
   }

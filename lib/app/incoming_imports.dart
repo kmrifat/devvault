@@ -7,6 +7,7 @@ import '../data/providers.dart';
 import '../data/vault_session.dart';
 import '../features/import/import_dialog.dart';
 import '../features/import/import_draft.dart';
+import '../features/vault/vault_actions.dart';
 import '../services/incoming_files.dart';
 import 'router.dart';
 
@@ -80,7 +81,7 @@ class _IncomingImportsState extends ConsumerState<IncomingImports> {
           if (await readIncoming(path) case final f?)
             PickedFile(name: f.name, bytes: f.bytes),
       ];
-      if (files.isNotEmpty && context.mounted) {
+      if (files.isNotEmpty && context.mounted && canEditFront(context)) {
         await showImportDialog(context, files: files);
       }
     } finally {

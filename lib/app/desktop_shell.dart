@@ -8,17 +8,18 @@ import '../core/shortcuts.dart';
 import '../data/providers.dart'
     show clockProvider, deviceIdProvider, settingsProvider;
 import '../data/sync_controller.dart';
+import '../data/team_vaults.dart';
 import '../data/vault_filter.dart';
 import '../data/vault_session.dart';
 import '../features/expiry/desktop_expiry_table.dart';
 import '../features/expiry/expiry_screen.dart' show ExpiryGroups;
 import '../features/import/drop_import.dart';
-import '../features/import/import_dialog.dart';
 import '../features/search/quick_open.dart';
 import '../features/sync/desktop_sync_status.dart';
 import '../features/updates/update_strip.dart';
 import '../features/vault/desktop_inspector.dart' show itemHistory;
 import '../features/vault/vault_actions.dart';
+import '../features/vault/vault_switcher.dart';
 import '../features/vault/vault_heading.dart';
 import '../features/vault/vault_sidebar.dart';
 import '../shared/desktop_ui.dart';
@@ -76,7 +77,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         find: _inFront(_find),
         newItem: _inFront(_newItem),
         newSecureNote: _inFront(_newSecureNote),
-        importFile: _inFront(() => showImportDialog(context)),
+        importFile: _inFront(() => openImport(context)),
         quickOpen: _inFront(_quickOpen),
       );
   }
@@ -153,7 +154,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyI) {
-      showImportDialog(context);
+      openImport(context);
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyN) {
@@ -161,8 +162,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyR &&
-        ref.read(syncControllerProvider) is! SyncOff) {
-      ref.read(syncControllerProvider.notifier).syncNow();
+        ref.read(frontSyncStatusProvider) is! SyncOff) {
+      syncFrontNow(ref);
       return true;
     }
     return false;
@@ -198,6 +199,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 searchFocus: _searchFocus,
               ),
               const UpdateStrip(),
+              const VaultStrip(),
               Expanded(child: widget.navigationShell),
               ShellStatusBar(section: section, uri: uri),
             ],
@@ -303,6 +305,7 @@ class _ToolbarState extends ConsumerState<ShellToolbar> {
     final index = session is Unlocked ? session.index : null;
     final about = _describe(widget.section, widget.uri, index);
     final settings = widget.section == ShellSection.settings;
+    final canEdit = ref.watch(frontEditBlockProvider) == null;
     final count = about.count;
     final subtitle = [
       if (about.path.isNotEmpty) about.path,
@@ -354,49 +357,51 @@ class _ToolbarState extends ConsumerState<ShellToolbar> {
               // (P7-05).
               if (!settings) ...[
                 const SizedBox(width: 8),
-                // Labelled, so the two ways in are easy to find (P7-02).
-                DesktopButton(
-                  label: 'Import',
-                  icon: DesktopSymbol.importFile,
-                  onPressed: () => openImport(context),
-                ),
-                // One node for screen readers: the button "New", with its
-                // menu's commands as actions.
-                MergeSemantics(
-                  child: DesktopContextMenu(
-                    key: _newMenu,
-                    actions: [
-                      DesktopMenuAction(
-                        'Item…',
-                        macSymbol: 'doc.badge.plus',
-                        () => createItem(context, _filter),
+                if (canEdit) ...[
+                  // Labelled, so the two ways in are easy to find (P7-02).
+                  DesktopButton(
+                    label: 'Import',
+                    icon: DesktopSymbol.importFile,
+                    onPressed: () => openImport(context),
+                  ),
+                  // One node for screen readers: the button "New", with its
+                  // menu's commands as actions.
+                  MergeSemantics(
+                    child: DesktopContextMenu(
+                      key: _newMenu,
+                      actions: [
+                        DesktopMenuAction(
+                          'Item…',
+                          macSymbol: 'doc.badge.plus',
+                          () => createItem(context, _filter),
+                        ),
+                        DesktopMenuAction(
+                          'Secure note…',
+                          macSymbol: 'note.text.badge.plus',
+                          () => createSecureNote(context, _filter),
+                        ),
+                        DesktopMenuAction(
+                          'App…',
+                          macSymbol: 'plus.app',
+                          () => createApp(context),
+                          startsGroup: true,
+                        ),
+                        DesktopMenuAction(
+                          'Organization…',
+                          macSymbol: 'building.2',
+                          () => createOrganization(context, ref),
+                        ),
+                      ],
+                      child: DesktopButton(
+                        label: 'New',
+                        icon: DesktopSymbol.add,
+                        kind: DesktopButtonKind.primary,
+                        menu: true,
+                        onPressed: () => _newMenu.currentState?.openBelow(),
                       ),
-                      DesktopMenuAction(
-                        'Secure note…',
-                        macSymbol: 'note.text.badge.plus',
-                        () => createSecureNote(context, _filter),
-                      ),
-                      DesktopMenuAction(
-                        'App…',
-                        macSymbol: 'plus.app',
-                        () => createApp(context),
-                        startsGroup: true,
-                      ),
-                      DesktopMenuAction(
-                        'Organization…',
-                        macSymbol: 'building.2',
-                        () => createOrganization(context, ref),
-                      ),
-                    ],
-                    child: DesktopButton(
-                      label: 'New',
-                      icon: DesktopSymbol.add,
-                      kind: DesktopButtonKind.primary,
-                      menu: true,
-                      onPressed: () => _newMenu.currentState?.openBelow(),
                     ),
                   ),
-                ),
+                ],
                 Expanded(
                   child: Center(
                     child: ConstrainedBox(

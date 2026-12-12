@@ -14,7 +14,7 @@ List<DesktopMenuAction> itemMenu(
   WidgetRef ref,
   Item item,
 ) => [
-  if (!item.isReadOnly) ...[
+  if (!item.isReadOnly && ref.read(frontEditBlockProvider) == null) ...[
     DesktopMenuAction(
       'Edit item…',
       macSymbol: 'pencil',

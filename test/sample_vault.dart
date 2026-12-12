@@ -5,7 +5,7 @@ import 'package:vault_core/vault_core.dart';
 /// Fills [vault] with the credentials shown in the design frames (D03, B2):
 /// two apps across iOS, Android, Web and a server, items expiring soon and
 /// expired, tags, and one item without an app. [now] is the test clock.
-Future<void> seedSampleVault(Vault vault, DateTime now) async {
+Future<void> seedSampleVault(OpenVault vault, DateTime now) async {
   final kitchenly = await vault.putApp(
     vault.newApp(
       name: 'Kitchenly',

@@ -900,6 +900,16 @@ final teamVaultsProvider = NotifierProvider<TeamVaults, List<TeamVaultState>>(
   TeamVaults.new,
 );
 
+/// Syncs the vault in front now.
+void syncFrontNow(WidgetRef ref) {
+  final session = ref.read(vaultSessionProvider);
+  if (session is Unlocked && !session.front.isPersonal) {
+    ref.read(teamVaultsProvider.notifier).syncNow(session.front.id);
+  } else {
+    ref.read(syncControllerProvider.notifier).syncNow();
+  }
+}
+
 /// The sync status of the vault in front, for the status chip.
 final frontSyncStatusProvider = Provider<SyncStatus>((ref) {
   final front = ref.watch(
