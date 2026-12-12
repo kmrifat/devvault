@@ -18,6 +18,12 @@ name: Release
 # APP_STORE_CONNECT_KEY_P8_BASE64; ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD,
 # PLAY_SERVICE_ACCOUNT_JSON.
+#
+# DEVVAULT_TEAM_DEPLOY_KEY: the desktop builds add the private team package
+# once tool/release/team_ref names a commit of it (P8-18, docs/release.md ›
+# The team package). Pull requests and forks always build the public app. A
+# version tag that needs the key and doesn't have it fails: a release without
+# the team features would take them from everybody who updates.
 
 on:
   push:
@@ -56,8 +62,35 @@ jobs:
       SPARKLE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
       SIGN_WINDOWS: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
       SIGN_LINUX: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
+      TEAM_KEY: ${{ github.event_name != 'pull_request' && secrets.DEVVAULT_TEAM_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
+      # TEAM is whether this run's build has the team package.
+      - name: Team package version
+        id: team
+        shell: bash
+        run: |
+          ref="$(grep -v '^#' tool/release/team_ref | tr -d '[:space:]')"
+          team=false
+          if [ "$ref" = none ]; then
+            echo "team_ref is none: building the public app."
+          elif [ "$TEAM_KEY" = true ]; then
+            team=true
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::team_ref names a commit, but DEVVAULT_TEAM_DEPLOY_KEY isn't set (docs/release.md)."
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "TEAM=$team" >> "$GITHUB_ENV"
+      - name: Team package
+        if: env.TEAM == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: binary-castle/devvault-team
+          ref: ${{ steps.team.outputs.ref }}
+          ssh-key: ${{ secrets.DEVVAULT_TEAM_DEPLOY_KEY }}
+          path: packages/devvault_team
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.5
@@ -68,8 +101,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev zsync
-      - run: flutter pub get
-      - run: flutter build ${{ matrix.target }} --release
+      - name: Build the public app
+        if: env.TEAM != 'true'
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build ${{ matrix.target }} --release
+      - name: Build with the team package
+        if: env.TEAM == 'true'
+        shell: bash
+        run: |
+          tool/release/with_team.sh
+          # A licence covers versions by release date: the commit's day.
+          flutter build ${{ matrix.target }} --release \
+            -t packages/devvault_team/lib/main.dart \
+            --dart-define=DEVVAULT_RELEASE_DATE="$(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd)"
+      - name: Check what was built
+        shell: bash
+        run: |
+          want=without; [ "$TEAM" = true ] && want=with
+          case "${{ matrix.target }}" in
+            macos) out=build/macos/Build/Products/Release/DevVault.app ;;
+            windows) out=build/windows/x64/runner/Release ;;
+            linux) out=build/linux/x64/release/bundle ;;
+          esac
+          tool/release/check_team.sh "$want" "$out"
 
       # macOS: Developer ID + hardened runtime, notarized DMG.
       - name: Sign and notarize (macOS)

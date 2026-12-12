@@ -1,0 +1,6 @@
+# The commit of binary-castle/devvault-team that official desktop builds
+# contain, or "none" (docs/release.md › The team package).
+#
+# "none" until the owner decides to ship the team features: releases are the
+# public app, as before. Once a release has had them, don't go back.
+none

@@ -23,6 +23,10 @@ fi
 
 if [[ "${DEVVAULT_TEAM_ANY_REF:-}" != 1 ]]; then
   want="$(grep -v '^#' tool/release/team_ref | tr -d '[:space:]')"
+  if [[ "$want" == none ]]; then
+    echo "tool/release/team_ref is none: releases are the public app." >&2
+    exit 1
+  fi
   have="$(git -C "$package" rev-parse HEAD)"
   if [[ "$want" != "$have" ]]; then
     echo "$package is at $have, but tool/release/team_ref names $want." >&2
