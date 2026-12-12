@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:devvault/data/providers.dart';
 import 'package:devvault/data/vault_session.dart';
@@ -208,5 +209,132 @@ void main() {
     );
     await session().reload(vault);
     expect(open().entryWithItem(mine.id)!.isPersonal, isTrue);
+  });
+
+  group('copying an item to another vault', () {
+    final file = Uint8List.fromList(List.generate(2000, (i) => i % 251));
+
+    Future<(Item, AppRecord)> keystore() async {
+      final app = await session().saveApp(
+        session().newApp('Kitchenly').copyWith(organization: 'Acme'),
+      );
+      final personal = open().personal;
+      final item = await session().saveItem(
+        secret('Upload key').copyWith(
+          appId: app.id,
+          platform: 'android',
+          tags: ['release'],
+          fields: const {
+            'password': ItemField(
+              value: 's3cr3t',
+              source: FieldSource.user,
+              secret: true,
+            ),
+          },
+          attachments: [
+            await personal.addAttachment(file, filename: 'upload.jks'),
+          ],
+          expiresAt: DateTime.utc(2030),
+          expiresSource: ExpirySource.file,
+          notes: 'Only for uploads.',
+        ),
+      );
+      return (item, app);
+    }
+
+    test('everything arrives, under new ids', () async {
+      final vault = await team('Acme');
+      final (item, app) = await keystore();
+      final from = open().personal.vaultId;
+      final id = await session().copyItem(
+        item.id,
+        from: from,
+        to: vault.vaultId,
+      );
+      final there = open().entry(vault.vaultId)!.index;
+      final copy = there.items[id]!;
+      expect(id, isNot(item.id));
+      expect(copy.title, item.title);
+      expect(copy.fields['password']!.value, 's3cr3t');
+      expect(copy.fields['password']!.secret, isTrue);
+      expect(copy.expiresAt, item.expiresAt);
+      expect(copy.expiresSource, ExpirySource.file);
+      expect(copy.notes, item.notes);
+      expect(copy.tags, item.tags);
+      expect(copy.appId, isNot(app.id));
+      expect(there.apps[copy.appId]!.name, 'Kitchenly');
+      expect(there.apps[copy.appId]!.organization, 'Acme');
+      expect(
+        copy.attachments.single.blobId,
+        isNot(item.attachments.single.blobId),
+      );
+      expect(await vault.readAttachment(copy.attachments.single), file);
+      expect(open().vaults.first.index.items.keys, [item.id]);
+
+      // A second item of that app joins the app that is there now.
+      final other = await session().saveItem(
+        secret('Second').copyWith(appId: app.id),
+      );
+      await session().copyItem(other.id, from: from, to: vault.vaultId);
+      expect(open().entry(vault.vaultId)!.index.apps, hasLength(1));
+    });
+
+    test('moving deletes the original last', () async {
+      final vault = await team('Acme');
+      final (item, _) = await keystore();
+      final from = open().personal.vaultId;
+      await session().copyItem(
+        item.id,
+        from: from,
+        to: vault.vaultId,
+        move: true,
+      );
+      expect(open().vaults.first.index.items, isEmpty);
+      expect(titles(open().entry(vault.vaultId)!), ['Upload key']);
+    });
+
+    test('a damaged file stops it before anything is written', () async {
+      final vault = await team('Acme');
+      final (item, _) = await keystore();
+      final blob = item.attachments.single.blobId;
+      await open().personal.store.delete(ObjectType.blob, blob);
+      await expectLater(
+        session().copyItem(
+          item.id,
+          from: open().personal.vaultId,
+          to: vault.vaultId,
+          move: true,
+        ),
+        throwsA(isA<AttachmentCorrupt>()),
+      );
+      expect(open().vaults.first.index.items, hasLength(1));
+      expect(open().entry(vault.vaultId)!.index.items, isEmpty);
+      expect(open().entry(vault.vaultId)!.index.apps, isEmpty);
+    });
+
+    test('not into a vault that can not be edited, and not out of one by '
+        'moving', () async {
+      final vault = await team('Acme');
+      final (item, _) = await keystore();
+      final from = open().personal.vaultId;
+      final policy = container.read(editPolicyProvider);
+      final id = await session().copyItem(
+        item.id,
+        from: from,
+        to: vault.vaultId,
+      );
+      policy.rule = (_) => 'The trial has ended.';
+      await expectLater(
+        session().copyItem(item.id, from: from, to: vault.vaultId),
+        throwsA(isA<VaultReadOnly>()),
+      );
+      await expectLater(
+        session().copyItem(id, from: vault.vaultId, to: from, move: true),
+        throwsA(isA<VaultReadOnly>()),
+      );
+      // Copying out always works: nobody loses their secrets.
+      await session().copyItem(id, from: vault.vaultId, to: from);
+      expect(open().vaults.first.index.items, hasLength(2));
+    });
   });
 }

@@ -95,6 +95,15 @@ class VaultReadOnly implements Exception {
   String toString() => 'VaultReadOnly: $reason';
 }
 
+/// A move copied the item, then found it had been edited: it is now in both
+/// vaults, and the original has the newer version.
+class ItemChangedMeanwhile implements Exception {
+  const ItemChangedMeanwhile();
+
+  @override
+  String toString() => 'ItemChangedMeanwhile';
+}
+
 /// Why [vault] can't be edited, or null when it can.
 String? editBlockOf(OpenVault vault, EditPolicy policy) => switch (vault) {
   TeamVault(canEdit: false) =>
@@ -549,6 +558,114 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
       }
     }
   });
+
+  /// Copies the item [itemId] from the vault [from] to the vault [to], with
+  /// its files and its app, and returns the copy's id. Everything gets a new
+  /// id there; an app with the same name and organization is used again.
+  ///
+  /// With [move], the original is deleted once the copy is saved. So a
+  /// failure can leave it in both vaults, never in neither. The original's
+  /// encrypted copies may stay in its storage's history.
+  ///
+  /// Throws [VaultReadOnly], or [StateError] for an item with an unresolved
+  /// conflict: which of its versions is meant isn't known.
+  Future<String> copyItem(
+    String itemId, {
+    required String from,
+    required String to,
+    bool move = false,
+  }) async {
+    final policy = ref.read(editPolicyProvider);
+    final source = _unlocked.entry(from)!.vault;
+    final target = _unlocked.entry(to)!.vault;
+    if (from == to) throw ArgumentError.value(to, 'to', 'the same vault');
+    for (final vault in [target, if (move) source]) {
+      if (editBlockOf(vault, policy) case final reason?) {
+        throw VaultReadOnly(reason);
+      }
+    }
+    // Read everything first: a damaged file stops this before any write.
+    final (item, app, files) = await exclusive(() async {
+      final item = await source.readItem(itemId);
+      if (item == null) throw StateError('The item is gone');
+      if (item.conflict != null) throw StateError('Resolve the conflict first');
+      return (
+        item,
+        _unlocked.entry(from)?.index.apps[item.appId],
+        [for (final a in item.attachments) await source.readAttachment(a)],
+      );
+    }, vault: source);
+
+    final copy = await exclusive(() async {
+      final apps = _unlocked.entry(to)!.index.apps.values;
+      String? appId;
+      if (app != null) {
+        appId = apps
+            .where(
+              (a) => a.name == app.name && a.organization == app.organization,
+            )
+            .firstOrNull
+            ?.id;
+        appId ??= (await target.putApp(
+          target.newApp(
+            name: app.name,
+            organization: app.organization,
+            kindName: app.kindName,
+            colorName: app.colorName,
+            bundleIds: app.bundleIds,
+            packageNames: app.packageNames,
+            identifiers: app.identifiers,
+            notes: app.notes,
+          ),
+        )).id;
+      }
+      final fresh = target.newItem(
+        type: ItemType.genericSecret,
+        title: item.title,
+      );
+      final saved = await target.putItem(
+        Item(
+          id: fresh.id,
+          typeName: item.typeName,
+          title: item.title,
+          appId: appId,
+          platform: item.platform,
+          environment: item.environment,
+          tags: item.tags,
+          fields: item.fields,
+          attachments: [
+            for (final (i, a) in item.attachments.indexed)
+              await target.addAttachment(
+                files[i],
+                filename: a.filename,
+                mime: a.mime,
+              ),
+          ],
+          expiresAt: item.expiresAt,
+          expiresSource: item.expiresSource,
+          notes: item.notes,
+          createdAt: item.createdAt,
+          updatedAt: fresh.updatedAt,
+          rev: fresh.rev,
+          deviceId: fresh.deviceId,
+          unknownFields: item.unknownFields,
+        ),
+      );
+      await reload(target);
+      return saved.id;
+    }, vault: target);
+
+    if (move) {
+      await exclusive(() async {
+        // Edited meanwhile: the copy is older, so the original stays.
+        final now = await source.readItem(itemId);
+        if (now?.rev != item.rev) throw const ItemChangedMeanwhile();
+        await source.delete(itemId, TombstoneKind.item);
+        await reload(source);
+      }, vault: source);
+    }
+    return copy;
+  }
 
   /// Re-reads [vault] (the personal one unless given) after a write, so the
   /// index matches the disk.
