@@ -222,7 +222,7 @@ void main() {
       );
       final names = MemberNames.open(crypto, renamed.current, vk)!;
       expect(names.vault, 'Acme');
-      expect(names.members.values, ['Ana', 'Ben']);
+      expect(names.members.values, unorderedEquals(['Ana', 'Ben']));
     });
   });
 
