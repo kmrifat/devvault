@@ -32,7 +32,7 @@ class FileExport {
 
   final FileSaver _saver;
 
-  Future<ExportOutcome> export(Vault vault, Attachment attachment) async {
+  Future<ExportOutcome> export(OpenVault vault, Attachment attachment) async {
     final Uint8List bytes;
     try {
       bytes = await vault.readAttachment(attachment);

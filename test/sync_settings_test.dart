@@ -150,7 +150,7 @@ void main() {
     }
 
     Vault vault(WidgetTester tester) =>
-        (appContainer(tester).read(vaultSessionProvider) as Unlocked).vault;
+        (appContainer(tester).read(vaultSessionProvider) as Unlocked).personal;
 
     /// The field in the storage form's row labelled [label] (N07b).
     Finder input(String label) => find.descendant(

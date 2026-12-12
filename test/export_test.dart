@@ -49,7 +49,7 @@ void main() {
   late RecordingFileSaver saver;
 
   Vault vaultOf(WidgetTester tester) =>
-      (appContainer(tester).read(vaultSessionProvider) as Unlocked).vault;
+      (appContainer(tester).read(vaultSessionProvider) as Unlocked).personal;
 
   Finder saveButtons() => find.descendant(
     of: find.byType(DesktopInspector),

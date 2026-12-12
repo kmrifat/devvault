@@ -24,6 +24,7 @@ SecretPrompt sampleSecretPrompt(
     delivery: delivery,
     items: [
       SecretPromptItem(
+        vaultId: '7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e',
         item: keystore,
         path: agentItemPath(keystore, index.apps[keystore.appId]),
         names: [

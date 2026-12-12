@@ -54,7 +54,7 @@ class ExpiryAlerts extends Notifier<void> {
     if (ref.read(settingsProvider).expiryReminders) {
       final changes = syncAlerts(
         ledger,
-        session.index.all,
+        [for (final v in session.vaults) ...v.index.all],
         now,
         scheduler.location,
       );

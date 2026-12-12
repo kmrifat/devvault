@@ -326,7 +326,7 @@ void main() {
     expect(find.text('The vault key changed'), findsNothing);
     expectNoSecretInToasts(tester, [testPassword, 'not my password']);
     final session = appContainer(tester).read(vaultSessionProvider) as Unlocked;
-    expect(session.vault.header.vkId, rotatedVkId);
+    expect(session.personal.header.vkId, rotatedVkId);
     expect(session.index.items, hasLength(12));
     await until(tester, () => status(tester) is SyncIdle);
     await tester.pumpAndSettle();

@@ -95,7 +95,7 @@ class SyncController extends Notifier<SyncStatus> {
     final backend = ref.read(storageBackendProvider);
     final session = ref.read(vaultSessionProvider);
     if (backend == null || session is! Unlocked) return null;
-    return _collector(session.vault, backend).run(dryRun: true);
+    return _collector(session.personal, backend).run(dryRun: true);
   }
 
   @override
@@ -162,7 +162,7 @@ class SyncController extends Notifier<SyncStatus> {
         // the lock: this backend is no longer the vault's.
         if (!_isCurrent(backend)) return null;
         final result = await SyncEngine(
-          vault: session.vault,
+          vault: session.personal,
           backend: backend,
           rootPrefix: ref.read(storageRootPrefixProvider),
           now: ref.read(clockProvider),
@@ -177,7 +177,7 @@ class SyncController extends Notifier<SyncStatus> {
         }
         // Once a day, after a clean sync, remove file blobs nothing has
         // used for 30 days (P2-12).
-        final gc = _collector(session.vault, backend);
+        final gc = _collector(session.personal, backend);
         if (await gc.isDue()) lastBlobGc = await gc.run();
         return result;
       });
@@ -189,7 +189,9 @@ class SyncController extends Notifier<SyncStatus> {
       state = SyncIdle(
         lastSync: _lastSync,
         conflicts: current is Unlocked
-            ? current.index.items.values.where((i) => i.conflict != null).length
+            ? current.vaults.first.index.items.values
+                  .where((i) => i.conflict != null)
+                  .length
             : 0,
       );
       return report;

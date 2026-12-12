@@ -99,7 +99,7 @@ class _PhoneSettingsState extends ConsumerState<_PhoneSettings>
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final session = ref.watch(vaultSessionProvider);
-    final vault = session is Unlocked ? session.vault : null;
+    final vault = session is Unlocked ? session.personal : null;
     final revealer = ref.watch(folderRevealerProvider);
     final syncSetup = ref.watch(syncSetupProvider);
     final native = ref.watch(nativeBarsProvider);

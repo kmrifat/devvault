@@ -31,7 +31,7 @@ class _RecoveryKitScreenState extends ConsumerState<RecoveryKitScreen> {
       ref.read(pendingRecoveryKeyProvider)?.toDisplayString() ?? '';
 
   String get _vaultId => switch (ref.read(vaultSessionProvider)) {
-    Unlocked(:final vault) => vault.vaultId,
+    Unlocked(:final personal) => personal.vaultId,
     _ => '',
   };
 
