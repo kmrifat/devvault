@@ -71,8 +71,7 @@ class VaultStore {
   );
 
   /// `vault.json` of a team vault (SPEC §11.6). Each kind of header refuses
-  /// the other's file. This is the device's own copy, with the list it
-  /// accepted last: its [TeamVaultHeader.pin] is this device's pin.
+  /// the other's file.
   Future<TeamVaultHeader> readTeamHeader() async =>
       TeamVaultHeader.parse(await _headerFile.readAsString());
 

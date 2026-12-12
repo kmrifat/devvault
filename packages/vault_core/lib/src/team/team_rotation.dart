@@ -40,8 +40,11 @@ class TeamRotation {
 
   final VaultCrypto _crypto;
   final VaultStore _store;
+
+  /// Copies of this object's own, so they live exactly as long as it does.
   final SecureKey _oldKey;
   final SecureKey _newKey;
+  bool _closed = false;
 
   /// The new `vault.json`, byte for byte as it goes to the bucket.
   final Uint8List vaultJson;
@@ -84,7 +87,7 @@ class TeamRotation {
       vaultKey: vaultKey,
     );
     if (unfinished != null) {
-      unfinished._newKey.dispose();
+      unfinished.dispose();
       throw const RotationPending();
     }
     final members = header.current.members;
@@ -123,7 +126,7 @@ class TeamRotation {
       return TeamRotation._(
         crypto,
         store,
-        vaultKey,
+        vaultKey.copy(),
         newKey,
         vaultJson,
         next,
@@ -139,10 +142,13 @@ class TeamRotation {
   /// The unfinished rotation in [store], or null. [header] is the local
   /// `vault.json` and [vaultKey] its key.
   ///
-  /// A journal that [vaultKey] doesn't open is left over from a rotation
-  /// that finished, and is deleted. One that opens but doesn't hold a valid
-  /// next `vault.json` throws [VaultFormatException] or
-  /// [MemberListRejected], and is kept.
+  /// Two kinds of journal are deleted: one that [vaultKey] doesn't open, left
+  /// over from a rotation that finished; and one that was never committed and
+  /// doesn't follow [header], because another owner's change came first.
+  ///
+  /// A committed one that doesn't hold a valid next `vault.json` throws
+  /// [VaultFormatException] or [MemberListRejected], and is kept: it may
+  /// have the only key to some objects.
   static Future<TeamRotation?> pending(
     VaultCrypto crypto, {
     required VaultStore store,
@@ -184,23 +190,28 @@ class TeamRotation {
       }
       final next = TeamVaultHeader.parse(source)
         ..verify(crypto, vaultId: header.vaultId, pin: header.pin);
-      if (next.current.version <= header.current.version ||
+      if (next.current.version != header.current.version + 1 ||
           next.current.vkId != VaultKeys.vkId(crypto, newKey)) {
         throw const VaultFormatException('rotation journal does not match');
       }
       return TeamRotation._(
         crypto,
         store,
-        vaultKey,
+        vaultKey.copy(),
         newKey,
         vaultJson,
         next,
         committed,
         header,
       );
-    } catch (_) {
+    } catch (e) {
       newKey.dispose();
-      rethrow;
+      if (committed ||
+          (e is! VaultFormatException && e is! MemberListRejected)) {
+        rethrow;
+      }
+      await store.deleteJournal();
+      return null;
     }
   }
 
@@ -210,6 +221,7 @@ class TeamRotation {
   /// vault key, which is the caller's. The old one is still the caller's to
   /// dispose.
   Future<SecureKey> finish() async {
+    _checkOpen();
     if (!_committed) {
       await _store.writeJournal(
         _sealJournal(
@@ -235,15 +247,32 @@ class TeamRotation {
     for (final id in retired) {
       await _store.delete(ObjectType.blob, id);
     }
-    return _newKey;
+    final newKey = _newKey.copy();
+    dispose();
+    return newKey;
   }
 
   /// Drops the rotation: the bucket took another change first. Nothing has
   /// been re-encrypted yet, so the vault is as it was.
   Future<void> abandon() async {
+    _checkOpen();
     if (_committed) throw StateError('This rotation has to be finished');
     await _store.deleteJournal();
+    dispose();
+  }
+
+  /// Forgets the keys without touching the journal: when the vault locks
+  /// before it is known whether the bucket took [vaultJson]. [pending] finds
+  /// the rotation again.
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    _oldKey.dispose();
     _newKey.dispose();
+  }
+
+  void _checkOpen() {
+    if (_closed) throw StateError('This rotation is over');
   }
 
   static Uint8List _journalAad(TeamVaultHeader header) => VaultCrypto.utf8Bytes(

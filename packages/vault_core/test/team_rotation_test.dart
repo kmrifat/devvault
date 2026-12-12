@@ -350,6 +350,38 @@ void main() {
       expect(journal().readAsBytesSync(), before);
     });
 
+    test(
+      'overtaken by another change, it no longer stands in the way',
+      () async {
+        await begin();
+        // Another owner renamed the vault first; the key is the same.
+        header = TeamMembership.rename(
+          crypto,
+          header,
+          owner: ana,
+          vaultKey: vk,
+          vaultName: 'Acme',
+          now: now,
+        );
+        await VaultStore(dir).writeTeamHeader(header);
+        final newVk = await (await begin()).finish();
+        expect(await contents(newVk), everything);
+        final after = await VaultStore(dir).readTeamHeader();
+        expect(MemberNames.open(crypto, after.current, newVk)!.vault, 'Acme');
+      },
+    );
+
+    test('the keys can be dropped and found again', () async {
+      final rotation = await begin()
+        ..dispose()
+        ..dispose();
+      await expectLater(rotation.finish(), throwsStateError);
+      await expectLater(rotation.abandon(), throwsStateError);
+      final found = (await pending())!;
+      expect(await contents(await found.finish()), everything);
+      await expectLater(found.finish(), throwsStateError);
+    });
+
     test('the journal gives back the same vault.json', () async {
       final rotation = await begin();
       final found = (await pending())!;
@@ -451,39 +483,45 @@ void main() {
     });
 
     test('with a vault.json nobody trusted signed, it is refused', () async {
-      // Sealed properly with the old key, which Eve has too.
-      final (theirs, theirKey) = TeamMembership.create(
-        crypto,
-        identity: eve,
-        vaultName: 'Acme mobile',
-        memberName: 'Ana',
-        now: now,
-        vaultId: header.vaultId,
-      );
-      final next = TeamMembership.sealAgain(
-        crypto,
-        theirs,
-        owner: eve,
-        vaultKey: theirKey,
-        now: now,
-      );
-      final nonce = crypto.randomBytes(24);
-      final sealed = crypto.aeadEncrypt(
-        message: Uint8List.fromList([
-          0,
-          ...theirKey.extractBytes(),
-          ...next.toJsonString().codeUnits,
-        ]),
-        additionalData: VaultCrypto.utf8Bytes(
-          '${TeamRotation.journalLabel}|${header.vaultId}'
-          '|${header.current.vkId}',
-        ),
-        nonce: nonce,
-        key: vk,
-      );
-      journal().writeAsBytesSync([...nonce, ...sealed]);
-      await expectLater(pending(), throwsA(isA<MemberListRejected>()));
-      expect(journal().existsSync(), isTrue, reason: 'kept');
+      for (final committed in [false, true]) {
+        // Sealed properly with the old key, which Eve has too.
+        final (theirs, theirKey) = TeamMembership.create(
+          crypto,
+          identity: eve,
+          vaultName: 'Acme mobile',
+          memberName: 'Ana',
+          now: now,
+          vaultId: header.vaultId,
+        );
+        final next = TeamMembership.sealAgain(
+          crypto,
+          theirs,
+          owner: eve,
+          vaultKey: theirKey,
+          now: now,
+        );
+        final nonce = crypto.randomBytes(24);
+        final sealed = crypto.aeadEncrypt(
+          message: Uint8List.fromList([
+            committed ? 1 : 0,
+            ...theirKey.extractBytes(),
+            ...next.toJsonString().codeUnits,
+          ]),
+          additionalData: VaultCrypto.utf8Bytes(
+            '${TeamRotation.journalLabel}|${header.vaultId}'
+            '|${header.current.vkId}',
+          ),
+          nonce: nonce,
+          key: vk,
+        );
+        journal().writeAsBytesSync([...nonce, ...sealed]);
+        if (committed) {
+          await expectLater(pending(), throwsA(isA<MemberListRejected>()));
+        } else {
+          expect(await pending(), isNull);
+        }
+        expect(journal().existsSync(), committed);
+      }
     });
   });
 
