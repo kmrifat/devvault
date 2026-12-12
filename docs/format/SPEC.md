@@ -1215,7 +1215,7 @@ Test vectors are in `docs/format/vectors/team.json`:
 - `member_list`: one signed list with its hash, names and invitation (steps 3
   and 6).
 - `member_list_chains`: what a reader with a given pin makes of a given
-  `member_lists`: the current version, `untrusted`, `rolledBack` or `forked`
-  (step 4).
+  `member_lists`: the current version, `untrusted`, `rolledBack`, `forked`
+  or `malformed` (step 4).
 
 The complete team vault comes with the rotation (PLAN P8-06).

@@ -31,6 +31,9 @@ void main() {
     addedAt: at,
   );
 
+  /// What a list follows when a test doesn't say: version 1.
+  SignedMemberList? root;
+
   /// Version [version], signed by [by], with [roles] by name.
   SignedMemberList list(
     int version,
@@ -39,6 +42,7 @@ void main() {
     String? claims,
     String vault = vaultId,
     Map<String, Object?> unknownFields = const {},
+    SignedMemberList? after,
   }) => SignedMemberList.sign(
     people[by]!,
     MemberList(
@@ -47,6 +51,7 @@ void main() {
       vkId: VaultKeys.vkId(crypto, vk),
       signedBy: ids[claims ?? by]!,
       signedAt: at,
+      previous: version == 1 ? null : (after ?? root)?.hash ?? '0' * 64,
       members: [for (final e in roles.entries) member(e.key, e.value)],
       names: MemberNames(
         vault: 'Acme mobile',
@@ -125,6 +130,9 @@ void main() {
         'signed_by': {...good, 'signed_by': 'ana'},
         'signed_at': {...good, 'signed_at': '2026-12-12'},
         'names': {...good, 'names': '***'},
+        'previous in version 1': {...good, 'previous': '0' * 64},
+        'no previous in version 2': {...good, 'version': 2},
+        'previous': {...good, 'version': 2, 'previous': 'ab'},
         'no members': members([]),
         'members not a list': {...good, 'members': null},
         'no owner': members([ben]),
@@ -193,6 +201,7 @@ void main() {
     setUp(() {
       one = list(1, {'ana': 'owner', 'ben': 'editor'}, by: 'ana');
       pin = MemberListPin.of(one);
+      root = one;
     });
 
     test('the same list, and the next one by an owner', () {
@@ -235,6 +244,7 @@ void main() {
         {'ana': 'owner', 'ben': 'owner'},
         by: 'ben',
         claims: 'ana',
+        after: both,
       );
       expect(
         () => verify([both, blamed], MemberListPin.of(both)),
@@ -274,9 +284,18 @@ void main() {
     test('forked, and healed by a later version', () {
       final other = list(1, {'ana': 'owner', 'cem': 'editor'}, by: 'ana');
       expect(() => verify([other], pin), rejected(MemberListProblem.forked));
-      // Version 2 with the pinned version dropped from the file.
-      final two = list(2, {'ana': 'owner'}, by: 'ana');
-      expect(verify([two], pin).version, 2);
+      // This device pinned a version 2 that lost a race. It is gone from
+      // the file once version 3 is there.
+      final lost = list(2, {'ana': 'owner', 'cem': 'editor'}, by: 'ana');
+      final three = list(3, {'ana': 'owner', 'ben': 'viewer'}, by: 'ana');
+      expect(verify([one, three], MemberListPin.of(lost)).version, 3);
+      // But not if the one that won changed the owners, and so stays.
+      final won = list(2, {'ana': 'owner', 'ben': 'owner'}, by: 'ana');
+      final next = list(3, {'ana': 'owner'}, by: 'ana', after: won);
+      expect(
+        () => verify([one, won, next], MemberListPin.of(lost)),
+        rejected(MemberListProblem.forked),
+      );
     });
 
     test('another vault, no lists, versions out of order', () {
@@ -287,6 +306,7 @@ void main() {
         <SignedMemberList>[],
         [two, one],
         [one, one],
+        [two],
       ]) {
         expect(() => verify(lists, pin), malformed);
       }
@@ -299,7 +319,12 @@ void main() {
         void add(Map<String, String> roles, String by) =>
             lists = appendMemberList(
               lists,
-              list(lists.last.version + 1, roles, by: by),
+              list(
+                lists.last.version + 1,
+                roles,
+                by: by,
+                after: retainedMemberLists(lists).last,
+              ),
             );
         add({'ana': 'owner', 'ben': 'editor', 'cem': 'editor'}, 'ana'); // 2
         add({'ana': 'owner', 'ben': 'owner', 'cem': 'editor'}, 'ana'); // 3
@@ -337,7 +362,12 @@ void main() {
 
       test('a removed owner is refused once the removal was seen', () {
         final seen = MemberListPin.of(lists.last);
-        final back = list(8, {'ana': 'owner', 'ben': 'editor'}, by: 'ana');
+        final back = list(
+          8,
+          {'ana': 'owner', 'ben': 'editor'},
+          by: 'ana',
+          after: lists.last,
+        );
         expect(
           () => verify([...lists, back], seen),
           rejected(MemberListProblem.untrusted),
@@ -346,7 +376,12 @@ void main() {
         final branch = [
           lists[0],
           lists[1],
-          list(8, {'ana': 'owner', 'eve': 'editor'}, by: 'ana'),
+          list(
+            8,
+            {'ana': 'owner', 'eve': 'editor'},
+            by: 'ana',
+            after: lists[1],
+          ),
         ];
         expect(
           () => verify(branch, seen),
@@ -357,9 +392,54 @@ void main() {
       });
     });
 
+    group('history this device no longer needs', () {
+      late SignedMemberList two;
+      late SignedMemberList three;
+      setUp(() {
+        two = list(2, {'ana': 'owner', 'ben': 'owner'}, by: 'ana');
+        three = list(3, {'ben': 'owner'}, by: 'ben', after: two);
+      });
+
+      SignedMemberList changed(
+        SignedMemberList l, {
+        List<int>? bytes,
+        List<int>? signature,
+      }) => SignedMemberList.fromJson({
+        'list': base64.encode(bytes ?? l.bytes),
+        'signature': base64.encode(signature ?? l.signature),
+      });
+
+      test('still has to be whole', () {
+        final seen = MemberListPin.of(three);
+        expect(verify([one, two, three], seen).version, 3);
+        final promoted = utf8.encode(
+          utf8.decode(one.bytes).replaceFirst('"editor"', '"owner"'),
+        );
+        for (final lists in [
+          [changed(one, bytes: promoted), two, three],
+          [changed(one, signature: Uint8List(64)), two, three],
+          [one, changed(two, signature: one.signature), three],
+          [one, three],
+          [one, two, changed(three, signature: Uint8List(64))],
+        ]) {
+          expect(
+            () => verify(lists, seen),
+            rejected(MemberListProblem.untrusted),
+          );
+        }
+      });
+    });
+
     test('the next version must follow the current one', () {
       expect(
         () => appendMemberList([one], list(3, {'ana': 'owner'}, by: 'ana')),
+        throwsArgumentError,
+      );
+      final other = list(1, {'ana': 'owner'}, by: 'ana');
+      expect(
+        () => appendMemberList([
+          one,
+        ], list(2, {'ana': 'owner'}, by: 'ana', after: other)),
         throwsArgumentError,
       );
     });

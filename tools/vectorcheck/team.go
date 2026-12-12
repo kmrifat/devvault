@@ -13,8 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/curve25519"
@@ -146,6 +149,7 @@ type memberList struct {
 	SignedAt string   `json:"signed_at"`
 	Members  []member `json:"members"`
 	Names    []byte   `json:"names"`
+	Previous *string  `json:"previous"`
 }
 
 type pin struct {
@@ -180,16 +184,27 @@ var (
 	errForked     = errors.New("forked")
 )
 
+var (
+	uuidForm  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	hex32Form = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+func isTime(s string) bool {
+	_, err := time.Parse(time.RFC3339, s)
+	return err == nil && strings.HasSuffix(s, "Z")
+}
+
 // SPEC §11.6
 func parseList(data []byte, vaultID string) (memberList, error) {
 	var l memberList
-	if json.Unmarshal(data, &l) != nil || l.Schema != 1 || l.VaultID != vaultID || l.Version < 1 ||
-		len(l.VkID) != 64 || len(l.Members) < 1 || len(l.Members) > 256 || len(l.owners()) == 0 {
+	if json.Unmarshal(data, &l) != nil || l.Schema != 1 || l.VaultID != vaultID || l.Version < 1 || l.Version >= 1<<53 ||
+		(l.Previous == nil) != (l.Version == 1) || l.Previous != nil && !hex32Form.MatchString(*l.Previous) ||
+		!hex32Form.MatchString(l.VkID) || !uuidForm.MatchString(l.SignedBy) || !isTime(l.SignedAt) || len(l.Members) < 1 || len(l.Members) > 256 || len(l.owners()) == 0 {
 		return l, errMalformed
 	}
 	seen := map[string]bool{}
 	for _, m := range l.Members {
-		if len(m.SignPublic) != 32 || len(m.BoxPublic) != 32 ||
+		if len(m.SignPublic) != 32 || len(m.BoxPublic) != 32 || !uuidForm.MatchString(m.ID) || !isTime(m.AddedAt) ||
 			seen["id"+m.ID] || seen["sign"+string(m.SignPublic)] || seen["box"+string(m.BoxPublic)] {
 			return l, errMalformed
 		}
@@ -204,42 +219,53 @@ func listSignedBy(s signedList, key []byte) bool {
 	return ed25519.Verify(key, append([]byte(teamLabel+"/member-list\n"), s.List...), s.Signature)
 }
 
-// SPEC §11.8: the walk from a pin to the current list.
-func verifyLists(vaultID string, lists []signedList, p pin) (memberList, error) {
-	trusted, last := p.Owners, 0
-	var current memberList
-	var previous *memberList
-	for _, s := range lists {
+// SPEC §11.8: the walk from a pin to the current list, then the whole
+// history.
+func verifyLists(vaultID string, entries []signedList, p pin) (memberList, error) {
+	var lists []memberList
+	for i, s := range entries {
 		l, err := parseList(s.List, vaultID)
-		if err != nil || l.Version <= last || len(s.Signature) != 64 {
+		if err != nil || len(s.Signature) != 64 || i == 0 && l.Version != 1 || i > 0 && l.Version <= lists[i-1].Version {
 			return l, errMalformed
 		}
-		last, current = l.Version, l
+		lists = append(lists, l)
+	}
+	if len(lists) < 1 || len(lists) > 1024 {
+		return memberList{}, errMalformed
+	}
+	current := lists[len(lists)-1]
+
+	trusted := p.Owners
+	for i, l := range lists {
 		if l.Version < p.Version {
 			continue
 		}
 		if l.Version == p.Version {
-			if listHash(s.List) != p.ListHash {
+			if listHash(entries[i].List) != p.ListHash {
 				return l, errForked
 			}
-		} else {
-			var signer []byte
-			for _, key := range trusted {
-				if listSignedBy(s, key) {
-					signer = key
-				}
-			}
-			if signer == nil || previous != nil && !bytes.Equal(previous.signKeyOf(l.SignedBy), signer) {
+		} else if !slices.ContainsFunc(trusted, func(key []byte) bool { return listSignedBy(entries[i], key) }) {
+			return l, errUntrusted
+		}
+		trusted = l.owners()
+	}
+	if current.Version < p.Version {
+		return current, errRolledBack
+	}
+
+	for i, l := range lists {
+		before := l
+		if i > 0 {
+			before = lists[i-1]
+			if *l.Previous != listHash(entries[i-1].List) {
 				return l, errUntrusted
 			}
 		}
-		trusted, previous = l.owners(), &l
-	}
-	if last == 0 {
-		return current, errMalformed
-	}
-	if last < p.Version {
-		return current, errRolledBack
+		key := before.signKeyOf(l.SignedBy)
+		isOwner := slices.ContainsFunc(before.owners(), func(o []byte) bool { return bytes.Equal(o, key) })
+		if !isOwner || !listSignedBy(entries[i], key) {
+			return l, errUntrusted
+		}
 	}
 	return current, nil
 }
@@ -398,7 +424,7 @@ func checkMemberLists(v teamVectors) {
 		}
 		results[got] = true
 	}
-	for _, want := range []string{"1", "3", "untrusted", "rolledBack", "forked"} {
+	for _, want := range []string{"1", "3", "untrusted", "rolledBack", "forked", "malformed"} {
 		if !results[want] {
 			fail("member_list_chains has no case that gives %s", want)
 		}
