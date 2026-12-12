@@ -7,8 +7,8 @@
 
 DevVault stays free for one person. Sharing credentials with other people
 (a team, a company) becomes the paid part, so sharing has to exist first.
-Licensing, pricing and payment are decided elsewhere; nothing here depends
-on them.
+Nothing in the format depends on who has paid. §12 says which code is public
+and which is private. The price and how people pay are decided elsewhere.
 
 Today a vault belongs to one person. A random vault key (VK) encrypts every
 object and is wrapped twice, by the master password and by the recovery
@@ -191,6 +191,60 @@ seed, exactly like a recovery key, so a **printed owner** (a second identity,
 shown once in the §8 text form and stored on paper) is an ordinary owner in
 the list.
 
+### 12. What is open and what is private
+
+Decided by the owner, 2026-12-12.
+
+**Business model.** Free for one person. Team sharing is a one-time licence
+per person that works for ever and includes updates for a period, which can
+be renewed. No subscription and no hosted service.
+
+| | Where | Licence |
+|---|---|---|
+| The personal app; `vault_core` with **all** team crypto; `cred_parsers`; `vault_s3`; the format spec, vectors and Go verifier | `kmrifat/devvault`, public | Apache-2.0 |
+| The team screens and the licence check (package `devvault_team`) | `binary-castle/devvault-team`, private | Not open source |
+| The licence signing key and the licence generator | In neither repository and no build. Only the public key that checks licences ships. | |
+
+Official builds are the public app plus the private package. A build from the
+public repository alone is the complete personal app, with no team screens.
+
+**The rule for what goes where:** whatever decides who can read a vault is
+public, and so is whatever a personal vault needs to stay intact. The private
+package shows things and asks for things; `vault_core` does them and refuses
+what is wrong.
+
+**How the two are put together** (tried on a macOS release build with the
+skeleton package, 2026-12-12):
+
+- The release job checks the private repository out into
+  `packages/devvault_team/`, which the public `.gitignore` names, and writes a
+  `pubspec_overrides.yaml` whose `workspace:` list is the public one plus that
+  folder. `pubspec.yaml` and `pubspec.lock` don't change.
+- The private package depends on `devvault` and has the entry point.
+  `flutter build … -t packages/devvault_team/lib/main.dart` starts the public
+  app's own startup with one provider overridden. The public code never names
+  the private package, so it builds and passes CI without it.
+- `flutter pub get --enforce-lockfile` passes as long as the private package
+  adds no third-party dependency, and fails as soon as it does. That is
+  wanted: what official builds depend on stays visible in the public lockfile.
+- A Flutter plugin that only the private package depends on is **not
+  registered**. Plugins have to be dependencies of the public app.
+
+**What this costs, plainly:**
+
+- A determined person can patch an official binary and skip the licence
+  check. Private code makes that harder, not impossible.
+- Anyone may write their own team screens on the open crypto, and give them
+  away. Apache-2.0 allows it.
+- Official builds contain code the public can't read. "Open source" is true of
+  the personal app, the format and the crypto, not of the official binary, and
+  the README and package listings have to say so. The sensitive part, comparing
+  fingerprints before anyone is added, has its screen in the private package.
+  So the public API asks for that confirmation explicitly, and the security
+  review (P8-16) covers both repositories.
+- A licence is checked offline. Nobody can revoke one, notice one being
+  passed around, or stop a trial from being started again on a clean device.
+
 ## Threat model
 
 What each can do to a team vault. *Cannot* means a conforming device detects
@@ -306,3 +360,16 @@ or refuses it.
    Signing each record would allow it, at the cost of a signature per record
    and a larger format change. Recommended: not in P8, and show no names
    next to changes.
+8. **When a trial or licence doesn't cover a team vault,** it becomes
+   read-only and nobody loses their secrets. Should an owner still be able to
+   **remove a member**? Recommended: yes, always. Otherwise a company whose
+   trial ended can't shut out somebody who left, and the licence would be
+   standing between a user and their security.
+9. **Phones.** Apple and Google have their own rules about unlocking
+   features in an app with something bought outside their stores. These have to
+   be checked against their current text before any phone build carries the
+   team features. Until then: the desktop only? Recommended: yes.
+10. **Who holds the licence?** Per person means a seat for each member. One
+    file for the team, kept encrypted in the team vault so that everybody gets
+    it by sync, or one file per person? Recommended: one per team. And does a
+    `viewer` need a seat?
