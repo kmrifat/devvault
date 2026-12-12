@@ -1220,4 +1220,7 @@ Test vectors are in `docs/format/vectors/team.json`:
 - `vault_json`: a vault its creator made, and the same vault with a second
   member, as the exact text of `vault.json` (steps 1, 4 and 5).
 
-The complete team vault comes with the rotation (PLAN P8-06).
+`mini-team-vault/` is a complete team vault after a rotation that removed a
+member, and `mini-team-vault.json` says what it holds: the seeds that open
+it and the removed one that doesn't, an invitation from before the rotation,
+the records, and the rotation's journal (steps 4 to 6, §11.10).
