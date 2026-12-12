@@ -14,6 +14,11 @@ It is a contract between devices: changing it needs a new version prefix.
 - It is sealed under an 8-character code shown next to the QR, and it
   expires ten minutes after it was made.
 
+- For a **team vault** (SPEC §11) it can carry the settings to a new member,
+  next to the join request and the invitation (SPEC §11.5), which are
+  separate texts. It then hands over the S3 keys of whoever made it. A key
+  per member is better: make one at the provider and pair with that.
+
 ## Text
 
 ```

@@ -11,8 +11,9 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 ## 1. Goals and threat model
 
-A vault holds a single user's developer credentials: typed records ("items")
-and the original files they came from ("blobs"). The same layout is used on
+A vault holds developer credentials: typed records ("items") and the original
+files they came from ("blobs"). A **personal** vault belongs to one user and
+is what §1–§10 describe. A **team** vault is shared; §11 says what differs. The same layout is used on
 local disk and in the user's S3-compatible bucket.
 
 **Protects against:**
@@ -128,8 +129,8 @@ the vault key, and nothing about the contents.
 | Field | Rule |
 |---|---|
 | `format` | MUST be `"devvault"`. |
-| `format_version` | Integer. Readers MUST refuse a version they don't know. |
-| `vault_type` | `"personal"` in v1. Reserved for team vaults later. |
+| `format_version` | Integer. `1` for a personal vault, `2` for a team vault (§11.6). Readers MUST refuse a version they don't know. |
+| `vault_type` | MUST be `"personal"` when `format_version` is `1`. Readers MUST refuse anything else. (Clients up to 1.3.1 didn't check it, which is why team vaults have their own version.) |
 | `kdf.alg` | MUST be `"argon2id13"`. |
 | `kdf.ops_limit` | Integer, **1 ≤ ops ≤ 10**. Default 3. |
 | `kdf.mem_limit` | Bytes, **8 MiB ≤ mem ≤ 1 GiB**. Default 64 MiB. |
@@ -241,6 +242,7 @@ offset  size  field
 | VK, password wrap | `0x05` | `vk_wrap_password` | 32-byte VK |
 | VK, recovery wrap | `0x06` | `vk_wrap_recovery` | 32-byte VK |
 | organization | `0x07` | `organization` | organization JSON (§6.7) |
+| member names | `0x08` | `member_names` | names JSON (§11.6), in a team `vault.json` only |
 
 **Associated data**, UTF-8, no trailing newline:
 
@@ -443,6 +445,8 @@ removes the record file. Blobs are left for garbage collection.
 | `generic_file` | anything | user only |
 | `generic_secret` | none (typed in) | user only |
 | `secure_note` | none (typed in) | user only |
+| `team_identity` | none (made by the client) | none; not a credential, see §11.3 |
+| `team_vault` | none (made by the client) | none; not a credential, see §11.8 |
 
 **Secure notes.** A `secure_note` item is a standalone note: its body is
 the item's `notes` (§6.1), Markdown text under the rules of §6.6. It has no
@@ -687,3 +691,522 @@ in Billing API, whose Markdown body is its `notes`, with no attachment
 through an app. `vectors.json` also has `organization_records`:
 organization records as a writer might have stored them, with the bytes a
 conforming writer stores when it rewrites them (§6.7).
+
+---
+
+## 11. Team vaults
+
+A **team vault** is a vault that several people open, each with their own
+keys. It has its own vault id and its own VK. Its layout (§3), envelope (§5),
+records (§6), clock (§7) and merge rules (ADR-0004) are those of a personal
+vault. What differs is `vault.json` and everything about keys. The reasons
+are in ADR-0008.
+
+**Status: proposed**, not used by any released client.
+
+### 11.1 Threat model
+
+In addition to §1, a conforming client **detects and refuses**, without
+trusting the storage:
+- a member, role or public key that no owner of the vault signed for;
+- a member list older than the newest one the device accepted, or a
+  different list under the same version;
+- a VK other than the one the signed list names;
+- a join request or an invitation swapped on the way, when people compare
+  the fingerprints (§11.4).
+
+It **does not protect against**:
+- a member reading, keeping or passing on anything in the vault, or the VK;
+- a member with write access to the bucket changing or deleting records,
+  whatever their role, or writing any `device_id`. Records aren't signed, so
+  clients MUST NOT present a record's `device_id` as proof of who wrote it;
+- a dishonest owner;
+- what a removed member already copied;
+- a removed **owner** signing a list for a device that hasn't yet seen the
+  removal, or a **demoted** one for a device that hasn't seen that, if they can
+  still write to the bucket;
+- the storage serving an old state for ever. A device can't know that
+  something newer exists.
+
+**Metadata:** the storage also sees the number of members, their random ids,
+roles and public keys, and when each list was signed. Names are encrypted
+(§11.6).
+
+### 11.2 Primitives
+
+In addition to §2, all from libsodium:
+
+| Purpose | Primitive | libsodium API |
+|---|---|---|
+| Signatures | Ed25519 | `crypto_sign_seed_keypair`, `crypto_sign_detached`, `crypto_sign_verify_detached` |
+| Member key | X25519 | `crypto_scalarmult_base` |
+| VK wrap for a member | Sealed box (X25519, XSalsa20-Poly1305) | `crypto_box_seal`, `crypto_box_seal_open` |
+
+Sizes: public keys are 32 bytes, signatures 64, and a sealed box adds 48.
+
+Every string that goes into a hash, a signature or a wrap starts with its own
+label, `devvault/team/v1/…`, so bytes made for one purpose are never valid
+for another. Below, `||` joins bytes, quoted text is UTF-8, and `\n` is the
+single byte `0x0A`.
+
+**JSON in this section** is UTF-8 without a byte order mark. Writers write it
+compact with sorted keys, like records (§6). Readers MUST NOT depend on that:
+wherever JSON is signed or hashed, it is **the bytes as carried**, and a
+reader MUST NOT re-encode it to check it. If a name appears twice in an
+object, the last one counts. Base64 is standard, with padding, and readers
+MUST refuse the other alphabet; `base64url` is without padding. Integers are
+written without a fraction or an exponent, and readers MUST refuse either.
+
+### 11.3 Identity
+
+A person's identity is one 32-byte random **identity seed**. Everything else
+is derived:
+
+```
+PRK         = HKDF-SHA256-Extract(salt = "devvault/team/v1/identity", IKM = seed)
+sign_seed   = HKDF-SHA256-Expand(PRK, info = "devvault/team/v1/identity-sign", L = 32)
+box_secret  = HKDF-SHA256-Expand(PRK, info = "devvault/team/v1/identity-box",  L = 32)
+sign_public = the Ed25519 public key of crypto_sign_seed_keypair(sign_seed)
+box_public  = crypto_scalarmult_base(box_secret)
+```
+
+The seed, `sign_seed`, `box_secret` and the Ed25519 secret key MUST only be
+stored end-to-end encrypted, and MUST NOT appear in logs, errors or exports
+the user didn't ask for.
+
+**Where it is stored.** In the person's personal vault, as an item (§6.1) of
+type `team_identity` with one extra top-level field:
+
+```json
+{ "schema": 1, "id": "…", "type": "team_identity", "title": "Team identity",
+  "identity": { "seed": "<base64, 32 bytes>" },
+  "fields": {}, "attachments": [], "…": "…" }
+```
+
+- It is an item so that clients that predate it keep, sync, merge and rotate
+  it (§6, §9). They show it as a generic item, with no fields.
+- A client that knows the type MUST NOT list it with the user's
+  credentials, offer it for editing, or give it to an agent or an export. It
+  MUST warn before deleting it: an identity nobody has a copy of is gone.
+- `identity` never changes. A new identity is a new item.
+- Two devices that were offline can each create one. Both are kept and both
+  work. New join requests use the one with the lowest `created_at`, then the
+  lowest `id`.
+- An `identity` without a `seed` of exactly 32 bytes makes the item
+  unreadable as an identity. The client reports it and MUST NOT replace it.
+
+**Printed form.** A seed MAY be shown as text in the form of §8. An identity
+kept only on paper can be a member like any other: a spare owner, in case
+the others lose their devices.
+
+### 11.4 Fingerprints
+
+People compare these by voice or side by side, over a channel other than the
+one that carried the text.
+
+```
+fingerprint(kind, bytes) = Crockford-base32(first 100 bits of
+    SHA-256("devvault/team/v1/fingerprint|" kind "\n" || bytes))
+shown as 5 groups of 4 joined by "-"
+
+identity fingerprint   = fingerprint("identity", sign_public || box_public)
+invitation fingerprint = fingerprint("invitation", payload)      (§11.5)
+```
+
+The alphabet and bit order are those of §8. There is no checksum: people
+compare fingerprints, they don't type them. A client MUST show all 20
+characters. Fewer would let an attacker search for a key that matches.
+
+### 11.5 Join request and invitation
+
+Two texts, each carried as a code or a QR. Neither holds a secret. Neither
+proves anything until its fingerprint has been compared. Changing either
+format needs a new version number in the prefix.
+
+**Join request**, from the invitee to an owner:
+
+```
+devvault-join:1:<base64url(signature(64) || payload)>
+
+payload   = {"box_public":"<base64, 32>","name":"Ana","sign_public":"<base64, 32>"}
+signature = Ed25519(sign key, "devvault/team/v1/join-request\n" || payload)
+```
+
+The signature proves that the sender holds the signing key and ties the name
+and the X25519 key to it. `name` is what the invitee typed (§11.6 has the
+rules for names).
+
+Reading:
+1. Ignore white space at both ends. Refuse text without the prefix, over
+   4096 characters, or that isn't base64url of more than 64 bytes.
+2. Refuse a payload that isn't a JSON object, or whose keys aren't 32 bytes
+   each, or whose `name` breaks the rules.
+3. Verify the signature with the payload's own `sign_public`.
+
+Every failure is the same error: "this isn't a join request". The client then
+shows the name and the **identity fingerprint**, and the owner confirms that
+it matches what the invitee's app shows. The fingerprint covers the keys, not
+the name, so the owner also confirms the name. The client MUST NOT add
+the member before that.
+
+**Invitation**, from the owner back to the invitee, made from the list that
+already has the invitee in it:
+
+```
+devvault-team:1:<base64url(payload)>
+
+payload = {"list_hash":"<hex, 32 bytes>",
+           "owners":["<base64 sign_public>", …],
+           "vault_id":"…","version":7}
+```
+
+This is a pin (§11.8): the version and hash of the current list and the
+signing key of each of its owners. Reading follows the same steps, up to
+65536 characters: refuse a `vault_id` that isn't canonical (§3), a `version`
+below 1, a `list_hash` that isn't 64 lowercase hex digits, and no owners, a
+repeated owner or more than 256. Every failure is "this isn't an
+invitation". The invitee's client shows the **invitation fingerprint**, and
+the invitee confirms that it matches what the owner's app shows. The client
+MUST NOT open the vault before that.
+
+Why: the invitee's public keys aren't secret, so anybody who controls the
+bucket can seal a VK of their own to them. Only the invitation says which
+vault, and whose signature, is the right one.
+
+**Storage settings** are not part of either text. They can travel in the
+pairing payload (`pairing.md`), which carries S3 keys. A key per member,
+limited to the vault's prefix, is better than sharing one (ADR-0008 §6).
+
+### 11.6 `vault.json` of a team vault
+
+```json
+{
+  "format": "devvault",
+  "format_version": 2,
+  "vault_type": "team",
+  "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+  "member_lists": [
+    { "list": "<base64 of the list's bytes>", "signature": "<base64, 64 bytes>" }
+  ],
+  "wrapped_vk": {
+    "<member id>": "<base64, sealed VK>"
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `format` | MUST be `"devvault"`. |
+| `format_version` | MUST be `2`. Clients that know only version 1 refuse it. It is the version of this file. Envelopes keep their own version byte, `1`, also in their AAD (§5). |
+| `vault_type` | MUST be `"team"`. Readers MUST refuse any other value, and MUST refuse a version 1 header whose type isn't `"personal"`. |
+| `vault_id` | As in §3. MUST equal the id of the vault being opened and the `vault_id` in every list. |
+| `member_lists` | 1 to 1024 signed lists, `version` strictly ascending, starting with version 1. The last is the **current** list. Earlier ones are there only for §11.8. |
+| `wrapped_vk` | The VK for each member of the current list (§11.7). Not signed: §11.7 says why that is safe. |
+
+There is no `kdf`, no password wrap and no recovery wrap. Readers MUST refuse
+a file over 16 MiB before parsing it, and writers MUST check that before they
+sign or write one. Top-level fields aren't signed, so anybody with the bucket
+can add some: readers ignore those they don't know, and writers MUST **not**
+carry them over. Later versions of this format put new fields in the list.
+
+A device that has a vault as personal MUST refuse a team `vault.json` for
+that id, and the other way round.
+
+**The list**, before base64:
+
+```json
+{
+  "members": [
+    { "added_at": "2026-12-12T09:00:00Z",
+      "box_public": "<base64, 32 bytes>",
+      "id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "role": "owner",
+      "sign_public": "<base64, 32 bytes>" }
+  ],
+  "names": "<base64 envelope>",
+  "previous": null,
+  "schema": 1,
+  "signed_at": "2026-12-12T09:00:00Z",
+  "signed_by": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+  "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+  "version": 1,
+  "vk_id": "<hex, 32 bytes>"
+}
+```
+
+```
+signature = Ed25519(owner's sign key, "devvault/team/v1/member-list\n" || list bytes)
+list_hash = hex(SHA-256(list bytes))
+```
+
+| Field | Rule |
+|---|---|
+| `schema` | `1`. Readers MUST refuse a higher one: they can't tell what it asks of them. |
+| `vault_id` | The vault. Stops a list from being used in another vault. |
+| `version` | Integer, 1 ≤ version < 2^53. The first list is 1 and each new list is the current one plus 1. |
+| `previous` | `list_hash` of the entry before this one in `member_lists` as this list was written, `null` in version 1. So the current signature vouches for the whole history. |
+| `vk_id` | Fingerprint (§4.4) of the VK this list goes with. |
+| `signed_by` | Id of the signing member. MUST be the owner, in the list before, whose key verifies the signature. In version 1, an owner in the list itself. |
+| `signed_at` | When, by the signer's clock. Shown, never used to decide anything. |
+| `members` | 1 to 256 entries. No two share an `id`, a `sign_public` or a `box_public`. At least one has the role `owner`. |
+| `members[].id` | Random UUIDv4, made when the member is added. Someone added again gets a new one. |
+| `members[].role` | `owner`, `editor` or `viewer`. A role a reader doesn't know MUST be kept, and treated as `viewer`. |
+| `members[].added_at` | When, by the adding owner's clock. |
+| `names` | Envelope (§5), type `member_names` (`0x08`), object id = `vault_id`, key = VK. |
+
+Writers MUST preserve fields they don't understand, in the list and in each
+member, when they write the next version. A list that breaks any rule here
+makes the whole file unreadable: the reader keeps what it has and reports it.
+
+**Roles.** Only `owner` is enforced by this format (§11.8). A client MUST NOT
+let a `viewer` edit and MUST NOT push records for one, but others can't
+detect a client that does. Interfaces MUST NOT describe `viewer` as a
+guarantee.
+
+**Names.** The plaintext of `names`:
+
+```json
+{ "members": { "<member id>": "Ana" }, "schema": 1, "vault": "Acme mobile" }
+```
+
+- `vault` is what its creator typed. Each member's name is the `name` of
+  their join request, unchanged.
+- A name is 1 to 100 code points, with no white space at either end and no
+  control characters (U+0000–U+001F, U+007F–U+009F, U+2028, U+2029, U+FEFF,
+  and the bidirectional controls U+202A–U+202E and U+2066–U+2069, which can
+  make one name look like another) and no unpaired surrogates.
+- Names are labels. A reader that can't open `names`, or finds a name
+  missing or breaking the rules, shows the member's identity fingerprint
+  instead. That is not a reason to refuse the list.
+
+### 11.7 VK wrap for a member
+
+```
+context = "devvault/team/v1/vk-wrap|" vault_id "|" member_id "|"
+wrapped = crypto_box_seal(context || VK, box_public)
+```
+
+With canonical ids the context is 99 bytes and the wrap 179.
+
+Opening, with the reader's own keys and the **verified** current list:
+1. Find the member whose `sign_public` and `box_public` are both the
+   reader's. None: the reader isn't a member (§11.9).
+2. `crypto_box_seal_open` the wrap under that member's id. Check that the
+   plaintext is exactly 131 bytes and starts with the context built from the
+   vault being opened and that id.
+3. Check that `vk_id` (§4.4) of the last 32 bytes equals the list's `vk_id`.
+
+A missing wrap, or a failure in step 2 or 3, is one error: "your key to this
+vault can't be opened". It doesn't say which check failed. Another member's
+client can repair it: whoever writes `vault.json` seals again for everyone.
+
+A sealed box doesn't say who made it, and needs nothing but a public key to
+make. So a VK MUST NOT be used before step 3, and the list MUST be verified
+first. Given that, tampering with `wrapped_vk` can only deny access.
+
+A member's public key comes from a join request. `crypto_box_seal` refuses
+a `box_public` of low order (such as all zeros), and a writer MUST treat that
+as a bad join request.
+
+### 11.8 Verifying the member list
+
+A device's **pin** for a team vault is three values from the newest list it
+has accepted: `version`, `list_hash`, and `owners`, the `sign_public` of
+every owner in it. The first pin comes from creating the vault, or from an
+invitation (§11.5).
+
+On every read of a team `vault.json`, before using any of it, two checks.
+
+**1. Against the pin:**
+
+```
+trusted = pin.owners
+for each entry in member_lists, ascending by version:
+    if version < pin.version:   skip it
+    if version == pin.version:  list_hash MUST equal pin.list_hash, else FORKED
+    if version > pin.version:   the signature MUST verify under a key in trusted,
+                                else UNTRUSTED
+    trusted = owners of this list
+the current list's version MUST be >= pin.version, else ROLLED BACK
+```
+
+**2. The whole history, from version 1:** each entry's `previous` MUST be the
+`list_hash` of the entry before it (`null` for the first), and its signature
+MUST verify under the key of the member `signed_by`, who MUST be an owner in
+the entry before it (for the first, in itself). Anything else is UNTRUSTED.
+
+Check 1 decides who is trusted. Check 2 is for the others: whoever writes the
+next version publishes this history again, and without it somebody with the
+bucket could alter an entry that this device no longer needs but an offline
+one still does.
+
+On success the pin becomes the current list's. On failure the client MUST
+NOT change its pin, open a wrap, read or write records in the bucket, or
+overwrite the bucket's `vault.json`. It keeps working with its local copy and
+tells the user:
+
+| Failure | What the client says |
+|---|---|
+| Malformed | The vault's member list can't be read. |
+| UNTRUSTED | The member list was changed by someone who isn't an owner. |
+| ROLLED BACK | The storage holds an older member list than this device has seen. |
+| FORKED | The storage holds a different member list under the same version. |
+
+It can't tell an attack from a mistake (such as a bucket restored from a
+backup), and SHOULD say so. ROLLED BACK clears when a version arrives that
+isn't older than the pin. FORKED clears when a higher version arrives that
+the pinned owners vouch for, unless the differing list is one that is kept
+(below). Then the way out is a new invitation, compared as in §11.5, which
+replaces the pin.
+
+**Which lists to keep.** A writer adding version N+1 after the current list C
+keeps every earlier entry, and keeps C too if C is version 1 or if the set of
+owners' `sign_public` in C differs from that in the entry before C. Otherwise
+C is dropped. So `member_lists` holds version 1, the first list of every new
+set of owners, and the current list, and the walk above works from any pin:
+dropped lists had the same owners as the entry before them.
+
+**Where the pin lives.** On the device, at `<vault_id>.pin.json`: next to the
+`<vault_id>/` folder like the journal (§9), and never uploaded. It is not the
+same thing as the local `vault.json`. The pin moves as soon as a list is
+verified. The local `vault.json`, with the wrap that opens the local records,
+MUST stay until the new VK has been opened and the local copy moved to it
+(§11.10); a removed member's stays for good. The person's other devices need
+a first pin too. For them the
+personal vault has an item of type `team_vault`, under the same rules as
+`team_identity` (§11.3), with the invitation payload's fields at top level:
+
+```json
+{ "type": "team_vault", "title": "Acme mobile",
+  "team": { "list_hash": "…", "owners": ["…"], "vault_id": "…", "version": 7 } }
+```
+
+A client MUST update it when it accepts a list with a different set of
+owners, and MAY do so at other times. When two versions of it merge, the
+`team` with the higher `version` wins as a whole. S3 keys are never stored in
+it.
+
+### 11.9 Changing the member list
+
+Only an owner can. Every change makes a new list with `version` + 1 and a new
+`names`, seals the VK again for **every** member, and replaces `vault.json`
+with **one conditional write** (`If-Match` the version it was read at;
+`If-None-Match: *` when creating). A client MUST NOT write a team
+`vault.json` unconditionally, and MUST refuse member changes on storage that
+doesn't enforce these conditions. After the write succeeds, and not before,
+the client takes the new list as its own and reports the change as done.
+
+| Change | Also |
+|---|---|
+| Create | version 1, the creator is the only member and its owner |
+| Add a member | after §11.5; they can read everything already in the vault |
+| Change a role | not the last owner's; no rotation |
+| Remove a member | rotates the VK (§11.10); not the last owner, and not yourself |
+| Rename the vault | its name is in `names` |
+| Seal again for everyone | to repair a damaged wrap |
+
+**Leaving.** A client MUST NOT let an owner remove themselves: whoever rotates
+the VK knows the new one. To leave, a member asks another owner to remove
+them.
+
+**Losing the race** (412): read and verify the new `vault.json`, then apply
+the same change to its current list and try again. Give up and tell the user
+when it no longer applies: the member is gone or already there, or the signer
+is no longer an owner. Two lists MUST NOT be merged.
+
+**Not a member any more.** When a verified list doesn't hold the reader's
+keys, the client stops syncing, writes nothing to the bucket and says that
+they were removed, when (`signed_at`) and by whom (`signed_by`, if the name
+is known locally). It keeps the local copy, which still opens with the old
+VK, until the user deletes it.
+
+### 11.10 Rotation
+
+§9's rotation, without a password and without a recovery key. An owner
+rotates to remove a member, or on suspicion that the VK leaked.
+
+1. **Sync**, so that no edits are waiting and the local `vault.json` is the
+   one that is pinned.
+2. **Prepare.** A new random VK and the whole new `vault.json`: the new list
+   with the new `vk_id`, signed, `names` sealed under the new VK, and a wrap
+   for each member who stays.
+3. **Journal**, at `<vault_id>.rotation` like §9:
+   ```
+   journal = nonce(24) || XChaCha20-Poly1305(state(1) || new_vk || new vault.json bytes,
+             AAD = "devvault/team/v1/rotation-journal|" vault_id "|" old vk_id,
+             key = old VK)
+   ```
+   `state` is `0x00` (prepared).
+4. **Commit.** Write the new `vault.json` to the bucket, conditionally. A
+   vault that doesn't sync skips this.
+   - Refused (412): delete the journal. Nothing has changed; start again from
+     the new list.
+   - No answer: it may or may not have arrived. Keep the journal, and read
+     the bucket's `vault.json`, verified as always, before anything else. Its
+     `vk_id` is the new one: it is committed. It is the file this was based
+     on: write again, or give up and delete the journal. Anything else: treat
+     it as refused.
+5. **Re-encrypt locally.** Write the journal again with `state` `0x01`
+   (committed), then re-encrypt blobs and records exactly as §9, including
+   the derived blob ids. From here a client MUST NOT give the rotation up:
+   some objects only open with the new VK.
+6. Write the local `vault.json`, then delete the journal and the old blobs.
+7. **Push** the records and blobs.
+
+A crash before step 3 changes nothing. After it, the journal holds
+everything needed to go on, without the owner's identity. A journal that
+the current VK can't open belongs to a rotation that already finished
+locally, and is deleted. A journal that opens, but whose `vault.json` doesn't
+follow the local one or doesn't match the new VK:
+- with `state` `0x00` it was overtaken, for example by another owner's
+  change. Nothing has been re-encrypted, so it is deleted. If it did reach
+  the bucket after all, the new VK is there, sealed to this owner too.
+- with `state` `0x01` it is refused and **kept**: it may hold the only key to
+  some of the local objects.
+
+**The bucket while a rotation is being pushed** holds objects under both VKs:
+
+- A reader MUST NOT open an object from the bucket with an old VK, apart from
+  the one case below. A removed member knows that key and may still be able
+  to write to the bucket.
+- An object that doesn't open is left as it is and counted as unreadable
+  (§5). It MUST NOT be treated as deleted.
+- The rotating device takes **one** listing right after its commit. An object
+  that changed since its last pull, still sealed under the old VK, was
+  written by someone who had not seen the rotation. It opens it with the old
+  VK, merges it (ADR-0004) and pushes it under the new one. After that one
+  pass the old VK is destroyed. A removed member whose bucket key still works
+  could write in that moment too, so it is better to revoke the key first.
+
+**Adopting it** (every other member): verify the new list (§11.8), open the
+wrap, and carry unsynced edits over as §4.4 describes. No password and no
+confirmation are needed, since an owner's signature vouches for the new key;
+the client SHOULD tell the user. Then, for every object in the bucket that
+doesn't open under the new VK and whose etag is the one this device last
+synced, it re-encrypts its own copy and pushes it with `If-Match`. So a
+rotation is finished even if the device that started it never comes back.
+
+**After a removal** the client MUST tell the owner, and MUST NOT imply
+otherwise:
+- the removed person may still have copies of every secret they could read;
+- those credentials stay valid until they are replaced where they were
+  issued;
+- a bucket key they were given works until it is revoked at the provider.
+
+### 11.11 Conformance
+
+In addition to §10, a conforming reader of team vaults:
+
+1. Refuses `format_version: 1` with a type other than `personal`, and
+   `format_version: 2` with a type other than `team`.
+2. Derives an identity's keys from its seed (§11.3) and shows fingerprints
+   (§11.4).
+3. Reads join requests and invitations, and refuses malformed ones (§11.5).
+4. Verifies the chain of member lists from its pin before anything else
+   (§11.8).
+5. Opens its own wrap and checks `vk_id` (§11.7).
+6. Opens `names` and every object with the VK (§5).
+
+Test vectors for each step are in `docs/format/vectors/team.json`, with a
+complete team vault in `mini-team-vault/`. They are added by the PRs that
+implement them (PLAN P8-02…P8-06).
