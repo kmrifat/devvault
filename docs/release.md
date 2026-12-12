@@ -58,6 +58,54 @@ icon in one and move it in the other. Keep the background's content in
 its top 330 points: Finder's path and status bars, when someone has them
 on for every window, cover the bottom whatever the settings say.
 
+## The team package (P8-18)
+
+Official desktop builds contain the private package `devvault_team`
+(`binary-castle/devvault-team`): the team screens and the licence check
+([ADR-0008](adr/0008-team-sharing.md) §12). A build from this repository
+alone is the complete personal app. Phones are the public app too, for now.
+
+- **Whether, and which version:** `tool/release/team_ref` names the commit, or
+  says `none`: then releases are the public app, as before P8. Change it in a
+  PR, so a tag always builds the same thing. Before the first release with
+  it: the licence key is in the package (its `docs/licence.md`; until then no
+  licence is valid and every trial ends read-only), the README and package
+  listings say what official builds contain, and the secret below is set.
+- **How:** **Release** checks the package out into `packages/devvault_team/`,
+  and `tool/release/with_team.sh` adds it to the workspace through
+  `pubspec_overrides.yaml`. Both are git-ignored, and `pubspec.yaml` and
+  `pubspec.lock` don't change. A new dependency of the package has to be
+  added here first, or the build fails. `tool/release/check_team.sh` then
+  looks inside the build.
+- **Without the key**, pull requests and forks build the public app. Once
+  `team_ref` names a commit, a version tag without the key **fails**: shipping
+  a release without the team features would take them away from everybody who
+  updates.
+- **Release date:** the build carries the day of its commit, which is what a
+  licence's update period is compared with.
+
+| Secret | What |
+|---|---|
+| `DEVVAULT_TEAM_DEPLOY_KEY` | The private half of a **read-only** deploy key of `binary-castle/devvault-team` (its Settings › Deploy keys, *Allow write access* off): `ssh-keygen -t ed25519 -N '' -C devvault-release -f team_key`. Delete both files once they are pasted. |
+
+**Order of a release with changes in both:** merge here; merge there, with its
+CI green against this `main`; update `team_ref` here; then bump the version
+and tag.
+
+This repository's Actions logs are public, and a compile error prints the
+line it is on. So only a commit that builds in the private CI goes into
+`team_ref`.
+
+To try an official build on your machine:
+
+```bash
+git clone git@github.com:binary-castle/devvault-team.git packages/devvault_team
+tool/release/with_team.sh
+flutter build macos --release -t packages/devvault_team/lib/main.dart
+```
+
+Delete `pubspec_overrides.yaml` to go back to the public app.
+
 ## The agent helper (P5-09)
 
 The macOS build compiles `devvault-mcp` (`packages/devvault_mcp`) and embeds
