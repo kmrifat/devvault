@@ -1187,5 +1187,7 @@ In addition to §10, a conforming reader of team vaults:
 Test vectors are in `docs/format/vectors/team.json`:
 - `identities`: seeds with their keys, printed form, fingerprint and a join
   request (steps 2 and 3).
+- `member_wraps`: wraps that open and wraps that don't, with the key inside
+  or `null` (step 5).
 
-The other steps get theirs with the PRs that implement them (PLAN P8-03…P8-06).
+The other steps get theirs with the PRs that implement them (PLAN P8-04…P8-06).

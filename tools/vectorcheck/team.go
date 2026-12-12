@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
+	"golang.org/x/crypto/nacl/box"
 )
 
 const teamLabel = "devvault/team/v1"
@@ -107,6 +108,20 @@ func parseJoinRequest(text string) (joinRequest, error) {
 	return r, nil
 }
 
+// SPEC §11.7
+func openWrap(id identity, vaultID, memberID, wantVkID string, wrapped []byte) ([]byte, error) {
+	plaintext, opened := box.OpenAnonymous(nil, wrapped, (*[32]byte)(id.boxPublic), (*[32]byte)(id.boxSecret))
+	context := []byte(teamLabel + "/vk-wrap|" + vaultID + "|" + memberID + "|")
+	if !opened || len(plaintext) != len(context)+32 || !bytes.HasPrefix(plaintext, context) {
+		return nil, errors.New("wrap does not open")
+	}
+	vk := plaintext[len(context):]
+	if vkID(vk) != wantVkID {
+		return nil, errors.New("not the key vk_id names")
+	}
+	return vk, nil
+}
+
 type teamVectors struct {
 	Identities []struct {
 		Name        string `json:"name"`
@@ -116,6 +131,15 @@ type teamVectors struct {
 		JoinRequest string `json:"join_request"`
 		publicKeys
 	} `json:"identities"`
+	MemberWraps []struct {
+		About    string `json:"about"`
+		Identity int    `json:"identity"`
+		VaultID  string `json:"vault_id"`
+		MemberID string `json:"member_id"`
+		VkID     string `json:"vk_id"`
+		Wrapped  []byte `json:"wrapped"`
+		Vk       []byte `json:"vk"`
+	} `json:"member_wraps"`
 }
 
 func checkTeam(dir string) {
@@ -125,6 +149,7 @@ func checkTeam(dir string) {
 		fail("team identities is empty")
 	}
 	checkIdentities(v)
+	checkMemberWraps(v)
 }
 
 func checkIdentities(v teamVectors) {
@@ -156,4 +181,21 @@ func checkIdentities(v teamVectors) {
 		}
 	}
 	ok("team identities, fingerprints, join requests (%d)", len(v.Identities))
+}
+
+func checkMemberWraps(v teamVectors) {
+	opened := 0
+	for _, w := range v.MemberWraps {
+		vk, err := openWrap(deriveIdentity(v.Identities[w.Identity].Seed), w.VaultID, w.MemberID, w.VkID, w.Wrapped)
+		if (err == nil) != (w.Vk != nil) || !bytes.Equal(vk, w.Vk) {
+			fail("member wrap %q: %v", w.About, err)
+		}
+		if err == nil {
+			opened++
+		}
+	}
+	if opened == 0 || opened == len(v.MemberWraps) {
+		fail("member_wraps needs wraps that open and wraps that don't")
+	}
+	ok("member wraps (%d, %d refused)", len(v.MemberWraps), len(v.MemberWraps)-opened)
 }
