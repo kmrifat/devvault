@@ -29,6 +29,8 @@ export 'src/sync/storage_backend.dart';
 export 'src/sync/storage_capabilities.dart';
 export 'src/sync/sync_engine.dart';
 export 'src/sync/sync_state.dart';
+export 'src/team/identity_keys.dart';
+export 'src/team/join_request.dart';
 export 'src/vault/vault.dart';
 
 /// Version of the on-disk and in-bucket vault format this package writes.

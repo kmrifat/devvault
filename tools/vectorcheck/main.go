@@ -656,5 +656,6 @@ func main() {
 	}
 	checkVectors(dir)
 	checkMiniVault(dir)
+	checkTeam(dir)
 	fmt.Println("all vectors verified")
 }

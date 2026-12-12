@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import '../crypto/vault_crypto.dart';
@@ -103,7 +102,7 @@ class RecoveryKey {
   }
 
   /// 35 bytes (280 bits) → 56 base32 characters, most significant bit first.
-  @visibleForTesting
+  /// Any length that is a multiple of 5 bytes works.
   static String encodeBase32(Uint8List bytes) => _pack(bytes);
 
   static String _pack(Uint8List bytes) {
