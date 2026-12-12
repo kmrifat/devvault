@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:sodium/sodium_sumo.dart';
@@ -14,6 +13,7 @@ import '../model/item_type.dart';
 import '../model/records.dart';
 import '../store/vault_store.dart';
 import '../sync/hlc.dart';
+import 'reencrypt.dart';
 
 /// An unlocked vault: reads and writes encrypted records and files.
 ///
@@ -282,19 +282,10 @@ class Vault {
     _pendingRecoveryKey = newRecoveryKey;
   }
 
-  /// The id an old blob gets under the new key. Derived, not random, so a
-  /// resumed rotation finds the blobs it already wrote.
   /// The id a rotation to this vault's key gave the blob [oldId] (SPEC §9),
   /// for a device catching up on a rotation done elsewhere.
-  String rotatedBlobId(String oldId) => _rotatedBlobId(_key, oldId);
-
-  String _rotatedBlobId(SecureKey newKey, String oldId) =>
-      VaultKeys.uuidFromBytes(
-        _crypto.keyedHash(
-          key: newKey,
-          message: VaultCrypto.utf8Bytes('devvault/v1/rotated-blob|$oldId'),
-        ),
-      );
+  String rotatedBlobId(String oldId) =>
+      blobIdAfterRotation(_crypto, _key, oldId);
 
   Future<void> _finishRotation(
     String password,
@@ -303,77 +294,14 @@ class Vault {
   ) async {
     final oldKey = _key;
 
-    // Opens an object with the old key, or reports that it's already been
-    // moved to the new one, or that neither key opens it (left alone and
-    // quarantined later).
-    (Uint8List, bool)? openEither(ObjectSlot slot, Uint8List envelope) {
-      for (final (key, isOld) in [(oldKey, true), (newKey, false)]) {
-        try {
-          return (
-            Envelope.open(_crypto, slot: slot, key: key, envelope: envelope),
-            isOld,
-          );
-        } on DecryptionFailed {
-          continue;
-        }
-      }
-      return null;
-    }
-
-    // 1. Blobs: re-encrypt each old blob under its derived new id.
-    final retiredBlobs = <String>[];
-    for (final id in await store.list(ObjectType.blob)) {
-      final envelope = (await store.read(ObjectType.blob, id))!;
-      final opened = openEither(_slot(ObjectType.blob, id), envelope);
-      if (opened == null || !opened.$2) continue; // corrupt, or already new
-      final newId = _rotatedBlobId(newKey, id);
-      if (await store.read(ObjectType.blob, newId) == null) {
-        await store.write(
-          ObjectType.blob,
-          newId,
-          Envelope.seal(
-            _crypto,
-            slot: _slot(ObjectType.blob, newId),
-            key: newKey,
-            plaintext: opened.$1,
-          ),
-        );
-      }
-      retiredBlobs.add(id);
-    }
-
-    // 2. Records: re-encrypt in place; items point at the new blob ids.
-    for (final type in recordTypes) {
-      for (final id in await store.list(type)) {
-        final slot = _slot(type, id);
-        final envelope = (await store.read(type, id))!;
-        final opened = openEither(slot, envelope);
-        if (opened == null || !opened.$2) continue;
-        var plaintext = opened.$1;
-        if (type == ObjectType.item) {
-          final item = Item.fromJson(jsonDecode(utf8.decode(plaintext)));
-          final moved = item.copyWith(
-            attachments: [
-              for (final a in item.attachments)
-                Attachment(
-                  blobId: _rotatedBlobId(newKey, a.blobId),
-                  filename: a.filename,
-                  mime: a.mime,
-                  size: a.size,
-                  sha256: a.sha256,
-                  unknownFields: a.unknownFields,
-                ),
-            ],
-          );
-          plaintext = Uint8List.fromList(encodeRecord(moved));
-        }
-        await store.write(
-          type,
-          id,
-          Envelope.seal(_crypto, slot: slot, key: newKey, plaintext: plaintext),
-        );
-      }
-    }
+    // 1 and 2. Blobs under new ids, then records in place.
+    final retiredBlobs = await reencryptStore(
+      _crypto,
+      store,
+      vaultId: vaultId,
+      oldKey: oldKey,
+      newKey: newKey,
+    );
 
     // 3. vault.json last: from here on only the new key opens the vault.
     final updated = await VaultKeys.rewrapAll(

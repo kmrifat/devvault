@@ -39,6 +39,7 @@ Future<void> generateTeam(Directory out) async {
   File('${out.path}/team.json').writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert(vectors)}\n',
   );
+  await _miniTeamVault(crypto, out, ana, ben);
 }
 
 /// SPEC §11.7: wraps that open, and wraps a reader must refuse.
@@ -214,4 +215,162 @@ Map<String, Object?> _vaultJson(
     'with_ben': added.toJsonString(),
     'invitation': Invitation.create(added.vaultId, added.pin).text,
   };
+}
+
+/// A complete team vault (SPEC §11.11) as it is after a rotation: Ana made
+/// it with Ben and Cem in it, then removed Cem. `mini-team-vault.json` says
+/// what is in it, and holds the rotation's journal (SPEC §11.10).
+Future<void> _miniTeamVault(
+  VaultCrypto crypto,
+  Directory out,
+  IdentityKeys ana,
+  IdentityKeys ben,
+) async {
+  const deviceId = '2530b979-e992-4aaf-8aac-52a2ce7abaf4';
+  final now = DateTime.utc(2026, 12, 12, 9);
+  final cem = IdentityKeys.generate(crypto);
+  var (header, oldVk) = TeamMembership.create(
+    crypto,
+    identity: ana,
+    vaultName: 'Acme mobile',
+    memberName: 'Ana',
+    now: now,
+  );
+  for (final (who, name) in [(ben, 'Ben Çelik'), (cem, 'Cem')]) {
+    header = TeamMembership.addMember(
+      crypto,
+      header,
+      owner: ana,
+      vaultKey: oldVk,
+      request: JoinRequest.create(who, name),
+      role: TeamRole.editor,
+      now: now.add(const Duration(hours: 1)),
+    );
+  }
+  final invitation = Invitation.create(header.vaultId, header.pin);
+
+  final root = Directory('${out.path}/mini-team-vault/${header.vaultId}')
+    ..createSync(recursive: true);
+  final store = VaultStore(root);
+  await store.open();
+  await store.writeTeamHeader(header);
+
+  Future<void> put(ObjectType type, String id, List<int> plaintext) =>
+      store.write(
+        type,
+        id,
+        Envelope.seal(
+          crypto,
+          slot: ObjectSlot(vaultId: header.vaultId, objectId: id, type: type),
+          key: oldVk,
+          plaintext: Uint8List.fromList(plaintext),
+        ),
+      );
+  final rev = Hlc(now.millisecondsSinceEpoch, 0, deviceId);
+  final file = utf8.encode('a keystore, as far as this vector goes\n');
+  final blobId = VaultKeys.uuidV4(crypto);
+  final sha256 = [
+    for (final b in VaultCrypto.sha256(file))
+      b.toRadixString(16).padLeft(2, '0'),
+  ].join();
+  final app = AppRecord(
+    id: VaultKeys.uuidV4(crypto),
+    name: 'Kitchenly',
+    createdAt: now,
+    updatedAt: now,
+    rev: rev,
+    deviceId: deviceId,
+  );
+  final item = Item(
+    id: VaultKeys.uuidV4(crypto),
+    typeName: ItemType.androidKeystore.wireName,
+    title: 'Upload keystore',
+    appId: app.id,
+    fields: const {
+      'store_password': ItemField(
+        value: 'correct horse',
+        source: FieldSource.user,
+        secret: true,
+      ),
+    },
+    attachments: [
+      Attachment(
+        blobId: blobId,
+        filename: 'upload.jks',
+        mime: 'application/octet-stream',
+        size: file.length,
+        sha256: sha256,
+      ),
+    ],
+    createdAt: now,
+    updatedAt: now,
+    rev: rev,
+    deviceId: deviceId,
+  );
+  await put(ObjectType.blob, blobId, file);
+  for (final record in <SyncedRecord>[app, item]) {
+    await put(record.objectType, record.id, encodeRecord(record));
+  }
+
+  final cemId = header.current.memberWith(cem.publicKeys)!.id;
+  final rotation = await TeamRotation.begin(
+    crypto,
+    store: store,
+    header: header,
+    vaultKey: oldVk,
+    owner: ana,
+    now: now.add(const Duration(hours: 2)),
+    remove: {cemId},
+  );
+  final journal = (await store.readJournal())!;
+  final vk = await rotation.finish();
+
+  final moved = Item.fromJson(
+    jsonDecode(
+      utf8.decode(
+        Envelope.open(
+          crypto,
+          slot: ObjectSlot(
+            vaultId: header.vaultId,
+            objectId: item.id,
+            type: ObjectType.item,
+          ),
+          key: vk,
+          envelope: (await store.read(ObjectType.item, item.id))!,
+        ),
+      ),
+    ),
+  );
+  final expected = {
+    'vault_id': header.vaultId,
+    'vault_name': 'Acme mobile',
+    // Test seeds. Cem was removed: his opens nothing here.
+    'identities': {
+      'ana': ana.toStored()['seed'],
+      'ben': ben.toStored()['seed'],
+      'cem': cem.toStored()['seed'],
+    },
+    // From before the rotation, as Ben got it.
+    'invitation': invitation.text,
+    'version': rotation.next.current.version,
+    'vk_id': rotation.next.current.vkId,
+    'names': MemberNames.open(crypto, rotation.next.current, vk)!.members,
+    'items': {
+      item.id: {
+        'title': item.title,
+        'store_password': 'correct horse',
+        'blob_id': moved.attachments.single.blobId,
+        'sha256': sha256,
+      },
+    },
+    'apps': {app.id: app.name},
+    'rotation': {
+      'old_vk': base64.encode(oldVk.extractBytes()),
+      'old_blob_id': blobId,
+      'journal': base64.encode(journal),
+    },
+  };
+  File('${out.path}/mini-team-vault.json').writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert(expected)}\n',
+  );
 }

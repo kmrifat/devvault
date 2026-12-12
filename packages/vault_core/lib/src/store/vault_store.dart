@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 
 import '../format/envelope.dart';
 import '../format/vault_header.dart';
+import '../team/team_vault_header.dart';
 
 /// One vault on local disk, in the SPEC §3 layout:
 ///
@@ -64,6 +65,18 @@ class VaultStore {
       VaultHeader.parse(_headerFile.readAsStringSync());
 
   Future<void> writeHeader(VaultHeader header) => _writeAtomically(
+    _headerFile,
+    utf8.encode(header.toJsonString()),
+    VaultHeader.fileName,
+  );
+
+  /// `vault.json` of a team vault (SPEC §11.6). Each kind of header refuses
+  /// the other's file. This is the device's own copy, with the list it
+  /// accepted last: its [TeamVaultHeader.pin] is this device's pin.
+  Future<TeamVaultHeader> readTeamHeader() async =>
+      TeamVaultHeader.parse(await _headerFile.readAsString());
+
+  Future<void> writeTeamHeader(TeamVaultHeader header) => _writeAtomically(
     _headerFile,
     utf8.encode(header.toJsonString()),
     VaultHeader.fileName,

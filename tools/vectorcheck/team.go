@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/blake2b"
+	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
 	"golang.org/x/crypto/nacl/box"
@@ -350,6 +353,7 @@ func checkTeam(dir string) {
 	checkMemberWraps(v)
 	checkMemberLists(v)
 	checkTeamHeader(v)
+	checkMiniTeamVault(dir)
 }
 
 func checkIdentities(v teamVectors) {
@@ -488,4 +492,110 @@ func checkTeamHeader(v teamVectors) {
 		}
 	}
 	ok("team vault.json: created, member added, opened by each")
+}
+
+// SPEC §9: the id a blob gets under a new key.
+func rotatedBlobID(newVk []byte, oldID string) string {
+	h := must(blake2b.New256(newVk))
+	h.Write([]byte("devvault/v1/rotated-blob|" + oldID))
+	b := h.Sum(nil)[:16]
+	b[6], b[8] = b[6]&0x0F|0x40, b[8]&0x3F|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+func checkMiniTeamVault(dir string) {
+	var want struct {
+		VaultID    string            `json:"vault_id"`
+		VaultName  string            `json:"vault_name"`
+		Identities map[string][]byte `json:"identities"`
+		Invitation string            `json:"invitation"`
+		Version    int               `json:"version"`
+		VkID       string            `json:"vk_id"`
+		Names      map[string]string `json:"names"`
+		Items      map[string]struct {
+			Title         string `json:"title"`
+			StorePassword string `json:"store_password"`
+			BlobID        string `json:"blob_id"`
+			Sha256        string `json:"sha256"`
+		} `json:"items"`
+		Apps     map[string]string `json:"apps"`
+		Rotation struct {
+			OldVk     []byte `json:"old_vk"`
+			OldBlobID string `json:"old_blob_id"`
+			Journal   []byte `json:"journal"`
+		} `json:"rotation"`
+	}
+	must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(dir, "mini-team-vault.json"))), &want))
+	root := filepath.Join(dir, "mini-team-vault", want.VaultID)
+	file := must(os.ReadFile(filepath.Join(root, "vault.json")))
+	header := must(parseTeamHeader(file))
+	invited, _ := parseInvitation(want.Invitation)
+
+	// Both who stayed open it, from a pin older than the rotation.
+	var vk []byte
+	for _, name := range []string{"ana", "ben"} {
+		l, key, err := openTeamVault(header, want.VaultID, invited.pin, deriveIdentity(want.Identities[name]))
+		if err != nil || l.Version != want.Version || l.VkID != want.VkID {
+			fail("mini-team-vault for %s: %v", name, err)
+		}
+		vault, names := openNames(l, key)
+		if vault != want.VaultName || !reflect.DeepEqual(names, want.Names) {
+			fail("mini-team-vault names")
+		}
+		vk = key
+	}
+	if _, _, err := openTeamVault(header, want.VaultID, invited.pin, deriveIdentity(want.Identities["cem"])); err == nil {
+		fail("mini-team-vault opens for the removed member")
+	}
+
+	read := func(folder, id string) []byte {
+		env := must(os.ReadFile(filepath.Join(root, folder, id+".enc")))
+		if _, err := openEnvelope(want.Rotation.OldVk, want.VaultID, id, folders[folder], env); err == nil {
+			fail("%s/%s still opens with the old key", folder, id)
+		}
+		return must(openEnvelope(vk, want.VaultID, id, folders[folder], env))
+	}
+	for id, item := range want.Items {
+		var rec struct {
+			ID     string `json:"id"`
+			Title  string `json:"title"`
+			Fields map[string]struct {
+				Value string `json:"value"`
+			} `json:"fields"`
+			Attachments []struct {
+				BlobID string `json:"blob_id"`
+			} `json:"attachments"`
+		}
+		must(0, json.Unmarshal(read("items", id), &rec))
+		if rec.ID != id || rec.Title != item.Title || rec.Fields["store_password"].Value != item.StorePassword ||
+			len(rec.Attachments) != 1 || rec.Attachments[0].BlobID != item.BlobID {
+			fail("mini-team-vault item %s", id)
+		}
+		if item.BlobID != rotatedBlobID(vk, want.Rotation.OldBlobID) {
+			fail("mini-team-vault: derived blob id")
+		}
+		if hexSHA256(read("blobs", item.BlobID)) != item.Sha256 {
+			fail("mini-team-vault: attachment of %s", id)
+		}
+	}
+	for id, name := range want.Apps {
+		var rec map[string]any
+		must(0, json.Unmarshal(read("apps", id), &rec))
+		if rec["name"] != name {
+			fail("mini-team-vault app %s", id)
+		}
+	}
+	if len(must(os.ReadDir(filepath.Join(root, "blobs")))) != 1 {
+		fail("mini-team-vault: the old blob is still there")
+	}
+
+	// SPEC §11.10: the journal holds the new key and the whole vault.json.
+	aad := []byte(teamLabel + "/rotation-journal|" + want.VaultID + "|" + vkID(want.Rotation.OldVk))
+	journal := want.Rotation.Journal
+	plain := must(must(chacha20poly1305.NewX(want.Rotation.OldVk)).Open(nil, journal[:24], journal[24:], aad))
+	if plain[0] != 0 || !bytes.Equal(plain[1:33], vk) || !bytes.Equal(plain[33:], file) {
+		fail("mini-team-vault: rotation journal")
+	}
+	ok("mini-team-vault: opened by both members, not by the removed one; %d item, %d app, journal",
+		len(want.Items), len(want.Apps))
 }
