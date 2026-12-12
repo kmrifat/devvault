@@ -1,6 +1,7 @@
 import '../format/timestamps.dart';
 import '../model/item_type.dart';
 import '../model/records.dart';
+import '../team/team_items.dart';
 import 'hlc.dart';
 
 /// What a sync conflict kept: the versions that lost a field-level clash,
@@ -113,6 +114,11 @@ MergeResult<Item> mergeItems({
   }
   if (base != null && remote.rev == base.rev) {
     return MergeResult(local, conflicted: false);
+  }
+  // A pin only ever moves forward (SPEC §11.8): the newer one is right, and
+  // there is nothing for the user to choose.
+  if (newerTeamLink(local, remote) case final newer?) {
+    return MergeResult(newer, conflicted: false);
   }
 
   var clash = false;

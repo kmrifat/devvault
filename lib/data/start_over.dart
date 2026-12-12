@@ -8,6 +8,7 @@ import '../core/notification_plan.dart';
 import 'agent_bridge.dart';
 import 'providers.dart';
 import 'sync_setup.dart';
+import 'team_vaults.dart';
 import 'vault_session.dart';
 
 /// Start over (P1-25): the master password and the recovery key are both
@@ -50,6 +51,18 @@ class StartOver {
     }
   }
 
+  /// The team vaults on this device. They open only with the identity in
+  /// the vault that is about to go, so they go with it.
+  List<Directory> teamVaults() {
+    final dir = _ref.read(teamVaultsDirProvider);
+    if (!dir.existsSync()) return const [];
+    return [
+      for (final d in dir.listSync().whereType<Directory>())
+        if (isCanonicalUuid(d.uri.pathSegments.lastWhere((s) => s.isNotEmpty)))
+          d,
+    ];
+  }
+
   /// Erases the locked vault. Throws [StateError] when it isn't locked.
   Future<void> call() async {
     final session = _ref.read(vaultSessionProvider);
@@ -74,6 +87,13 @@ class StartOver {
           .delete(SyncSetupNotifier.credentialKey(vaultId));
     } on Object {
       // Stored under the old vault id; a new vault never reads it.
+    }
+    for (final root in teamVaults()) {
+      try {
+        await eraseTeamVault(root, _ref.read(credentialStoreProvider));
+      } on Object {
+        // Nothing can open it without the identity.
+      }
     }
     await _ref.read(vaultSessionProvider.notifier).eraseLocked();
   }

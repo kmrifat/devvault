@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vault_core/vault_core.dart';
 import 'package:vault_s3/vault_s3.dart';
 
+import '../services/credential_store.dart';
 import 'providers.dart';
 import 'vault_session.dart';
 
@@ -149,6 +150,65 @@ class SyncSetup {
   final StorageCapabilities? capabilities;
 }
 
+File _settingsFile(VaultStore store) =>
+    File('${SyncStateStore(store).root.path}/storage.json');
+
+/// The setup kept on this device for [vault], or null when there is none
+/// (or its keys are gone from the keychain).
+Future<SyncSetup?> readSyncSetup(
+  CredentialStore credentials,
+  OpenVault vault,
+) async {
+  final file = _settingsFile(vault.store);
+  if (!file.existsSync()) return null;
+  final settings = SyncSettings.fromJson(
+    json.decode(await file.readAsString()) as Map<String, Object?>,
+  );
+  final keys = await credentials.read(
+    SyncSetupNotifier.credentialKey(vault.vaultId),
+  );
+  if (keys == null) return null;
+  final decoded = json.decode(keys) as Map<String, Object?>;
+  final state = await SyncStateStore(vault.store).load();
+  return SyncSetup(
+    settings: settings,
+    credentials: AwsCredentials(
+      accessKeyId: decoded['access_key_id']! as String,
+      secretAccessKey: decoded['secret_access_key']! as String,
+    ),
+    capabilities: state.capabilities,
+  );
+}
+
+/// Keeps [setup] for [vault] on this device: settings beside the vault, keys
+/// in the keychain, capabilities in the sync state. Call it under the
+/// vault's write lock.
+Future<void> writeSyncSetup(
+  CredentialStore credentials,
+  OpenVault vault,
+  SyncSetup setup,
+) async {
+  await credentials.write(
+    SyncSetupNotifier.credentialKey(vault.vaultId),
+    json.encode({
+      'access_key_id': setup.credentials.accessKeyId,
+      'secret_access_key': setup.credentials.secretAccessKey,
+    }),
+  );
+  final file = _settingsFile(vault.store);
+  await file.parent.create(recursive: true);
+  final temp = File('${file.path}.tmp');
+  await temp.writeAsString(
+    const JsonEncoder.withIndent('  ').convert(setup.settings.toJson()),
+    flush: true,
+  );
+  await temp.rename(file.path);
+  final stateStore = SyncStateStore(vault.store);
+  final syncState = await stateStore.load()
+    ..capabilities = setup.capabilities;
+  await stateStore.save(syncState);
+}
+
 /// The open vault's sync setup: loaded after unlock, dropped on lock (the
 /// access keys stay in the keychain, never in memory while locked).
 class SyncSetupNotifier extends Notifier<SyncSetup?> {
@@ -168,30 +228,10 @@ class SyncSetupNotifier extends Notifier<SyncSetup?> {
 
   static String credentialKey(String vaultId) => 's3:$vaultId';
 
-  static File _settingsFile(Vault vault) =>
-      File('${SyncStateStore(vault.store).root.path}/storage.json');
-
   Future<void> _load(Vault vault) async {
-    final file = _settingsFile(vault);
-    if (!file.existsSync()) return;
-    final settings = SyncSettings.fromJson(
-      json.decode(await file.readAsString()) as Map<String, Object?>,
-    );
-    final keys = await ref
-        .read(credentialStoreProvider)
-        .read(credentialKey(vault.vaultId));
-    if (keys == null) return; // keys removed from the keychain: sync off
-    final decoded = json.decode(keys) as Map<String, Object?>;
-    final state = await SyncStateStore(vault.store).load();
-    if (ref.read(vaultSessionProvider) is! Unlocked) return;
-    this.state = SyncSetup(
-      settings: settings,
-      credentials: AwsCredentials(
-        accessKeyId: decoded['access_key_id']! as String,
-        secretAccessKey: decoded['secret_access_key']! as String,
-      ),
-      capabilities: state.capabilities,
-    );
+    final setup = await readSyncSetup(ref.read(credentialStoreProvider), vault);
+    if (setup == null || ref.read(vaultSessionProvider) is! Unlocked) return;
+    state = setup;
   }
 
   Vault get _vault => switch (ref.read(vaultSessionProvider)) {
@@ -220,27 +260,15 @@ class SyncSetupNotifier extends Notifier<SyncSetup?> {
     StorageCapabilities capabilities,
   ) => ref.read(vaultSessionProvider.notifier).exclusive(() async {
     final vault = _vault;
-    await ref
-        .read(credentialStoreProvider)
-        .write(
-          credentialKey(vault.vaultId),
-          json.encode({
-            'access_key_id': credentials.accessKeyId,
-            'secret_access_key': credentials.secretAccessKey,
-          }),
-        );
-    final file = _settingsFile(vault);
-    await file.parent.create(recursive: true);
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(settings.toJson()),
-      flush: true,
+    await writeSyncSetup(
+      ref.read(credentialStoreProvider),
+      vault,
+      SyncSetup(
+        settings: settings,
+        credentials: credentials,
+        capabilities: capabilities,
+      ),
     );
-    await temp.rename(file.path);
-    final stateStore = SyncStateStore(vault.store);
-    final syncState = await stateStore.load()
-      ..capabilities = capabilities;
-    await stateStore.save(syncState);
     state = SyncSetup(
       settings: settings,
       credentials: credentials,
@@ -302,20 +330,32 @@ final storageProbeProvider = Provider<StorageProbe>(
   },
 );
 
+/// The storage [setup] describes. A store that doesn't enforce every
+/// condition is wrapped in a [VerifyingBackend].
+StorageBackend openBackend(
+  StorageBackend Function(SyncSettings, AwsCredentials) factory,
+  SyncSetup setup,
+) {
+  final backend = factory(setup.settings, setup.credentials);
+  final capabilities = setup.capabilities;
+  return capabilities == null || capabilities.isRaceFree
+      ? backend
+      : VerifyingBackend(backend, capabilities);
+}
+
+void closeBackend(StorageBackend backend) {
+  final inner = backend is VerifyingBackend ? backend.inner : backend;
+  if (inner is S3Backend) inner.close();
+}
+
 /// The configured storage, or null when sync is off. Stores that don't
 /// enforce every condition are wrapped in a [VerifyingBackend].
 final storageBackendProvider = Provider<StorageBackend?>((ref) {
   final setup = ref.watch(syncSetupProvider);
   if (setup == null) return null;
-  final s3 = ref.watch(storageBackendFactoryProvider)(
-    setup.settings,
-    setup.credentials,
-  );
-  if (s3 is S3Backend) ref.onDispose(s3.close);
-  final capabilities = setup.capabilities;
-  return capabilities == null || capabilities.isRaceFree
-      ? s3
-      : VerifyingBackend(s3, capabilities);
+  final backend = openBackend(ref.watch(storageBackendFactoryProvider), setup);
+  ref.onDispose(() => closeBackend(backend));
+  return backend;
 });
 
 /// A short name for the storage in the status chip, such as `R2`.

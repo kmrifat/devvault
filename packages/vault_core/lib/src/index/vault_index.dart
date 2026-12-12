@@ -1,5 +1,6 @@
 import '../format/envelope.dart';
 import '../model/records.dart';
+import '../team/team_items.dart';
 import '../vault/vault.dart';
 
 /// The decrypted vault, indexed for the sidebar tree, tags, expiry and
@@ -13,7 +14,13 @@ import '../vault/vault.dart';
 /// searchable.
 class VaultIndex {
   VaultIndex(VaultContents contents)
-    : items = Map.unmodifiable(contents.items),
+    : items = Map.unmodifiable({
+        for (final MapEntry(:key, :value) in contents.items.entries)
+          if (!TeamItems.isTeamItem(value)) key: value,
+      }),
+      teamItems = List.unmodifiable(
+        contents.items.values.where(TeamItems.isTeamItem),
+      ),
       apps = Map.unmodifiable(contents.apps),
       organizationRecords = Map.unmodifiable(contents.organizations),
       quarantined = List.unmodifiable(contents.quarantined) {
@@ -22,7 +29,13 @@ class VaultIndex {
     }
   }
 
+  /// Every credential and note. Not the client's own items: [teamItems].
   final Map<String, Item> items;
+
+  /// The items a personal vault keeps for team vaults (SPEC §11.3). Kept
+  /// out of [items], so that no list, search, count, export or agent ever
+  /// meets them.
+  final List<Item> teamItems;
   final Map<String, AppRecord> apps;
 
   /// Organization records by id. An organization can also exist only
