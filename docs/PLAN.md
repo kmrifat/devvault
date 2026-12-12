@@ -11,7 +11,7 @@ Progress is tracked on the Claude WM board (`.taskboard/tasks.json`) with **one 
 - A local-first Flutter app for macOS, Windows, Linux, iOS and Android. It stores developer credential files as **typed records** and encrypts everything end to end.
 - Sync goes through storage the user owns (S3-compatible: AWS S3, Cloudflare R2, Backblaze B2, MinIO). There is no server of ours.
 - **Principle: the app only shows facts.** Metadata and dates come from the file itself or from the user. Nothing is guessed, defaulted or inferred.
-- **Out of scope for v1:** browser extension/autofill, team sharing, iCloud, web app, Go CLI, revocation checks, and hiding object sizes or counts from the storage provider.
+- **Out of scope for v1:** browser extension/autofill, iCloud, web app, Go CLI, revocation checks, and hiding object sizes or counts from the storage provider.
 
 ### Decisions already made
 | Topic | Decision |
@@ -22,7 +22,8 @@ Progress is tracked on the Claude WM board (`.taskboard/tasks.json`) with **one 
 | Default storage suggestion | Cloudflare R2 (no egress fees, conditional writes, `auto` region) |
 | Argon2 parallelism | p = 1 (libsodium limitation), see ADR-0003 |
 | Desktop updates | Opt-in daily check, signed in-place updates per OS, package managers; see ADR-0007 |
-| Still open | Personal tool vs. base of a paid team product (format is ready either way: `vault_type`) |
+| Personal or team | Free for one person; sharing with others is the paid part. Whole team vaults, no server of ours; see ADR-0008 |
+| Still open | The questions for the owner at the end of [ADR-0008](adr/0008-team-sharing.md). Licensing and pricing are decided separately |
 
 ---
 
@@ -338,7 +339,35 @@ What developers trying 1.0.1 reported: "Apps" heads a list that starts with orga
 - **P7-06 · App colour** (1d). Frame P9-C. An optional `color` on app records (one of the badge palette's names), set in the app editor ("Auto" until picked). Format change: SPEC §6, mini-vault vectors and the Go verifier; older readers keep it as an unknown field. AC: record round trip, merge and vector tests; `tools/vectorcheck` passes; app editor golden.
 - **P7-07 · Docs + gate** (0.5d). `docs/design/desktop.md` sidebar and size rules, exported frames under `docs/design/desktop/`, CHANGELOG. Run the gate above. **Result:** `docs/acceptance/p7.md`; all rows pass except seeing the native menu on a running build with an unlocked vault (pending).
 
-**Later:** iCloud backend, Go CLI (grows out of `tools/vectorcheck`), team vaults (`vault_type` reserved, per-vault VK wrapped to members' public keys).
+### P8 · Team vaults: share a vault with other people, no server
+A team vault is a separate vault that several people open, each with their own keys, in a bucket the team owns (ADR-0008, SPEC §11). To share an item, put it in a team vault. Each person has an identity (one seed, kept as an item in their personal vault), the vault key is sealed to each member, and owners sign the member list. Personal vaults don't change. Licensing and any paywall are not part of this milestone.
+
+**Order:** P8-01 is reviewed first. P8-02…P8-06 are core only and stack on it. No screen starts before the open questions in ADR-0008 are answered.
+
+**Gate:** two people on two machines (macOS and one other OS) with separate S3 keys share a vault in one R2 bucket. Both see each other's edits. Removing one rotates the key: their app says they were removed, and nothing written afterwards opens with what they have. Swapping the bucket's `vault.json` for an older one, or for one signed by somebody else, is refused and reported in plain words. DevVault 1.3.1 refuses the team vault and still opens the personal one. Written up in `docs/acceptance/p8.md`.
+
+- **P8-01 · Design** (2d). ADR-0008, SPEC §11, this section. AC: the owner has reviewed it and answered its open questions.
+
+Core (`packages/vault_core`), each with negative tests, vectors in `docs/format/vectors/team.json` and Go checks in `tools/vectorcheck`:
+- **P8-02 · Identity keys** (1.5d). D: P8-01. SPEC §11.3–§11.5. `IdentityKeys` (Ed25519 and X25519 from one seed, in `SecureKey`s), the stored form, fingerprints, the join request. AC: the seed and secret keys never appear in `toString()` or errors; a join request with a changed name, key or signature is refused; Go derives the same keys.
+- **P8-03 · Member wraps** (1d). D: P8-02. SPEC §11.7. Seal and open the VK for a member. AC: a wrap for another vault, another member, another key or another `vk_id` is refused, all with the same error; a low-order public key is refused.
+- **P8-04 · Signed member list** (2d). D: P8-02. SPEC §11.6, §11.8. The list, its names, signing, the walk from a pin, which lists to keep, the invitation. AC: rolled back, forked, unsigned, signed by a non-owner or by a removed owner: each refused with its own error; a device that missed several changes of owner still verifies.
+- **P8-05 · Team `vault.json`** (1.5d). D: P8-03, P8-04. SPEC §11.6, §11.9. Read and write the file; create a vault, add a member, change a role. Version 1 headers must be `personal`. AC: every existing vector is unchanged; personal and team headers refuse each other; unknown fields survive.
+- **P8-06 · Team rotation** (2d). D: P8-05. SPEC §11.10. Remove members and rotate the VK in the local store, with the journal and the commit step handed to the caller. Re-encryption is shared with the personal rotation. AC: a crash at every write resumes or leaves the old vault; the removed identity can't open the new vault; personal rotation writes the same files as before; `mini-team-vault/` opens in Go.
+- **P8-07 · Team sync** (3d). D: P8-06. `Vault` and `SyncEngine` on a team vault: verify the list on every pull, conditional `vault.json` only, member changes retried after a lost race, adopting a new key without a password, finishing a rotation whose device disappeared (SPEC §11.9, §11.10). AC: three-device tests on `MemoryBackend`, including two owners at once, an edit racing a rotation, and a rotating device that never returns; no secret is lost; an object planted under the old VK is never opened.
+
+App:
+- **P8-08 · Several vaults at once** (4d). D: P8-07. Today `findVault` opens the first folder in `vaults/` and the session is one vault. A registry of open vaults: the personal one, which unlocks first, and team vaults from `team-vaults/`, opened with its identity. Per-vault sync, storage settings, filters, expiry reminders and quarantine; everything locks together. Start over names the team vaults it affects. AC: with no team vault, every existing test and golden passes unchanged.
+- **P8-09 · Identity in the personal vault** (1.5d). D: P8-02, P8-08. Create it on first use; keep `team_identity` and `team_vault` items out of lists, search, exports and the agent bridge; merge `team_vault` by version. AC: a second device opens the team vaults after syncing the personal vault; agents can't see either item.
+- **P8-10 · Vault switcher** (2d). D: P8-08. Choose a vault in the desktop sidebar and on phones; always show which vault is open. Agent requests name the vault. AC: goldens on all kits.
+- **P8-11 · Create a team vault** (1.5d). D: P8-09, P8-10. Name and storage; refuses storage without conditional writes; offers a printed owner, according to ADR-0008 question 1.
+- **P8-12 · Join request and invitation** (2d). D: P8-09. Show, scan and paste both; compare fingerprints, each way, before anything is added or opened; storage settings through pairing, with the advice to make a key per member. AC: no path adds a member or opens a vault without the confirmation.
+- **P8-13 · Members** (2.5d). D: P8-07, P8-12. The list with roles and fingerprints; add, change role, remove. Says what `viewer` doesn't guarantee, and that one owner is a risk. "Removed" appears only once the bucket has the new list. AC: widget tests for a lost race, offline, the last owner, and being removed.
+- **P8-14 · Move or copy an item into a team vault** (2d). D: P8-10. Item, files and app; new ids in the other vault. Copy is the default. Move says that the personal vault's older synced copies may remain. Moving out of a team vault says that members may have copies. AC: a failure part way never leaves the item in neither vault.
+- **P8-15 · "Replace these credentials" after a removal** (1.5d). D: P8-13. Lists every item in the vault at the time of the removal, with what SPEC §11.10 requires the app to say. Ticking one off is the user's statement, not a check. AC: no wording suggests that removal un-shared anything.
+- **P8-16 · Gate + security review** (2d). D: all. The gate above, an independent review of SPEC §11 and the core, README *Security model*, CHANGELOG.
+
+**Later:** iCloud backend, Go CLI (grows out of `tools/vectorcheck`).
 
 **Critical path:** M0-02 → P0-02…P0-05 → P0-10 → P0-11 → P1-01 → P1-08 → P1-18 → P2-07 → P2-14 → P3-07 → P4-09.
 
