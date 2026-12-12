@@ -192,6 +192,13 @@ func checkVectors(dir string) {
 			Record    map[string]any `json:"record"`
 			Canonical string         `json:"canonical"`
 		} `json:"organization_records"`
+		RotatedRecords []struct {
+			About      string         `json:"about"`
+			ObjectType string         `json:"object_type"`
+			VkHex      string         `json:"vk_hex"`
+			Record     map[string]any `json:"record"`
+			Canonical  string         `json:"canonical"`
+		} `json:"rotated_records"`
 	}
 	must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(dir, "vectors.json"))), &v))
 	// An empty group would silently check nothing.
@@ -288,6 +295,36 @@ func checkVectors(dir string) {
 		}
 	}
 	ok("organization records (%d)", len(v.OrganizationRecords))
+
+	if len(v.RotatedRecords) == 0 {
+		fail("rotated_records is empty")
+	}
+	for _, r := range v.RotatedRecords {
+		if got := canonicalJSON(rotateRecord(unhex(r.VkHex), r.Record)); got != r.Canonical {
+			fail("rotated record %q: canonical\n got  %s\n want %s", r.About, got, r.Canonical)
+		}
+	}
+	ok("rotated records (%d)", len(v.RotatedRecords))
+}
+
+// rotateRecord gives every blob id in a decoded record the id it has under
+// newVk (SPEC §9): an item's attachments, those of its conflict's versions,
+// and an app's icon.
+func rotateRecord(newVk []byte, record map[string]any) map[string]any {
+	if icon, isString := record["icon_blob_id"].(string); isString {
+		record["icon_blob_id"] = rotatedBlobID(newVk, icon)
+	}
+	files, _ := record["attachments"].([]any)
+	for _, f := range files {
+		file := f.(map[string]any)
+		file["blob_id"] = rotatedBlobID(newVk, file["blob_id"].(string))
+	}
+	conflict, _ := record["conflict"].(map[string]any)
+	versions, _ := conflict["versions"].([]any)
+	for _, v := range versions {
+		rotateRecord(newVk, v.(map[string]any))
+	}
+	return record
 }
 
 // normalizeOrganization applies SPEC §6.7's writer rules to a decoded

@@ -24,6 +24,61 @@ String blobIdAfterRotation(
   ),
 );
 
+/// The ids of every blob [record] uses: an item's files, those of the
+/// versions its conflict keeps, and an app's icon.
+Set<String> blobIdsOf(SyncedRecord record) {
+  final ids = <String>{};
+  _mapBlobIds(record.toJson(), (id) {
+    ids.add(id);
+    return id;
+  });
+  return ids;
+}
+
+/// [record] with every blob id in it (see [blobIdsOf]) replaced by what
+/// [newId] gives for it.
+T withBlobIds<T extends SyncedRecord>(
+  T record,
+  String Function(String id) newId,
+) {
+  if (blobIdsOf(record).isEmpty) return record;
+  final json = _mapBlobIds(record.toJson(), newId);
+  return switch (record) {
+    Item() => Item.fromJson(json) as T,
+    AppRecord() => AppRecord.fromJson(json) as T,
+    _ => record,
+  };
+}
+
+/// Works on JSON, so that anything else a conflict holds stays as it is.
+Map<String, Object?> _mapBlobIds(
+  Map<String, Object?> json,
+  String Function(String id) newId,
+) {
+  Object? attachment(Object? a) => switch (a) {
+    {'blob_id': final String id} => {
+      ...a as Map<String, Object?>,
+      'blob_id': newId(id),
+    },
+    _ => a,
+  };
+  return {
+    ...json,
+    if (json['icon_blob_id'] case final String id) 'icon_blob_id': newId(id),
+    if (json['attachments'] case final List<Object?> files)
+      'attachments': [for (final a in files) attachment(a)],
+    if (json['conflict'] case final Map<String, Object?> conflict)
+      'conflict': {
+        ...conflict,
+        if (conflict['versions'] case final List<Object?> versions)
+          'versions': [
+            for (final v in versions)
+              v is Map<String, Object?> ? _mapBlobIds(v, newId) : v,
+          ],
+      },
+  };
+}
+
 /// Moves every object in [store] from [oldKey] to [newKey], for a rotation
 /// of a personal (SPEC §9) or a team vault (SPEC §11.10). Safe to run again
 /// after a crash. Returns the old blobs, to delete once `vault.json` has
@@ -55,6 +110,8 @@ Future<List<String>> reencryptStore(
     return null;
   }
 
+  final newBlobId = await _newBlobIds(crypto, store, oldKey, newKey);
+
   // 1. Blobs: re-encrypt each old blob under its derived new id.
   final retiredBlobs = <String>[];
   for (final id in await store.list(ObjectType.blob)) {
@@ -77,17 +134,14 @@ Future<List<String>> reencryptStore(
     retiredBlobs.add(id);
   }
 
-  // 2. Records: re-encrypt in place; items point at the new blob ids.
+  // 2. Records: re-encrypt in place, pointing at the new blob ids.
   for (final type in Vault.recordTypes) {
     for (final id in await store.list(type)) {
       final slot = slotOf(type, id);
       final envelope = (await store.read(type, id))!;
       final opened = openEither(slot, envelope);
       if (opened == null || !opened.$2) continue;
-      var plaintext = opened.$1;
-      if (type == ObjectType.item) {
-        plaintext = _withRotatedBlobs(crypto, newKey, plaintext);
-      }
+      final plaintext = _withRotatedBlobs(type, opened.$1, newBlobId);
       await store.write(
         type,
         id,
@@ -98,24 +152,43 @@ Future<List<String>> reencryptStore(
   return retiredBlobs;
 }
 
-/// An item's plaintext with its attachments pointing at the blobs' ids
-/// under [newKey].
-Uint8List _withRotatedBlobs(
+/// The id each blob a record names has under [newKey].
+///
+/// Up to 1.3.1 a rotation moved the files of a conflict's versions, and an
+/// app's icon, but left the old id in the record. The blob is then under
+/// the id that rotation, to [oldKey], gave it: such a reference is put
+/// right here. Call it while [store] still has the old blobs.
+Future<String Function(String id)> _newBlobIds(
   VaultCrypto crypto,
+  VaultStore store,
+  SecureKey oldKey,
   SecureKey newKey,
+) async {
+  final blobs = {...await store.list(ObjectType.blob)};
+  return (id) {
+    var current = id;
+    if (!blobs.contains(id)) {
+      final moved = blobIdAfterRotation(crypto, oldKey, id);
+      if (blobs.contains(moved)) current = moved;
+    }
+    return blobIdAfterRotation(crypto, newKey, current);
+  };
+}
+
+/// A record's plaintext with its blob ids replaced by [newBlobId]'s.
+Uint8List _withRotatedBlobs(
+  ObjectType type,
   Uint8List plaintext,
+  String Function(String id) newBlobId,
 ) {
-  final item = Item.fromJson(jsonDecode(utf8.decode(plaintext)));
-  return Uint8List.fromList(
-    encodeRecord(
-      item.copyWith(
-        attachments: [
-          for (final a in item.attachments)
-            a.withBlobId(blobIdAfterRotation(crypto, newKey, a.blobId)),
-        ],
-      ),
-    ),
-  );
+  final json = jsonDecode(utf8.decode(plaintext));
+  final record = switch (type) {
+    ObjectType.item => Item.fromJson(json),
+    ObjectType.app => AppRecord.fromJson(json),
+    _ => null,
+  };
+  if (record == null || blobIdsOf(record).isEmpty) return plaintext;
+  return Uint8List.fromList(encodeRecord(withBlobIds(record, newBlobId)));
 }
 
 /// Moves the merge bases of [store] to [newKey] too, so that a three-way
@@ -130,6 +203,7 @@ Future<void> reencryptBases(
   required SecureKey newKey,
 }) async {
   final bases = SyncStateStore(store);
+  final newBlobId = await _newBlobIds(crypto, store, oldKey, newKey);
   for (final key in await bases.baseKeys()) {
     final slot = recordSlotOf(key);
     if (slot == null) continue;
@@ -151,9 +225,7 @@ Future<void> reencryptBases(
       crypto,
       slot: place,
       key: newKey,
-      plaintext: type == ObjectType.item
-          ? _withRotatedBlobs(crypto, newKey, plaintext)
-          : plaintext,
+      plaintext: _withRotatedBlobs(type, plaintext, newBlobId),
     );
     final local = await store.read(type, id);
     await bases.putBase(key, moved);

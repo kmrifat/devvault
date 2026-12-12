@@ -259,4 +259,145 @@ void main() {
       expect(rotationWrites, 11);
     });
   });
+
+  group('files of an unresolved conflict, and an app icon', () {
+    /// A vault with one item in conflict, whose kept version has its own
+    /// file, and an app with an icon. Returns the old file and the icon's id.
+    Future<(Attachment, String)> seedConflict() async {
+      (await seed()).dispose();
+      final vault = await unlock();
+      final lost = await vault.addAttachment(fileA, filename: 'old.jks');
+      final icon = await vault.addAttachment(fileB, filename: 'icon.png');
+      final item = await vault.putItem(
+        vault.newItem(type: ItemType.androidKeystore, title: 'KS'),
+      );
+      const other = '00000000-0000-4000-8000-0000000000bb';
+      final version = Item.fromJson({
+        ...item.copyWith(attachments: [lost]).toJson(),
+        'rev': Hlc.zero(other).tick(clock).toString(),
+        'device_id': other,
+      });
+      await vault.putItem(withConflict(item, Conflict()..addVersion(version)));
+      final app = (await vault.loadAll()).apps.values.single;
+      await vault.putApp(app.copyWith(iconBlobId: icon.blobId));
+      vault.lock();
+      return (lost, icon.blobId);
+    }
+
+    Item inConflict(VaultContents contents) =>
+        contents.items.values.singleWhere((i) => i.title == 'KS');
+
+    /// Both files are there, under ids the records point at.
+    Future<void> expectFiles(Vault vault) async {
+      final contents = await vault.loadAll();
+      expect(contents.quarantined, isEmpty);
+      final blobs = await vault.store.list(ObjectType.blob);
+      expect(blobs, hasLength(4));
+      final file = Conflict.of(inConflict(contents))
+          .versions
+          .single
+          .attachments
+          .single;
+      expect(blobs, contains(file.blobId));
+      expect(await vault.readAttachment(file), fileA);
+      expect(blobs, contains(contents.apps.values.single.iconBlobId));
+    }
+
+    test('survive a rotation, and another', () async {
+      await seedConflict();
+      final vault = await unlock();
+      (await vault.rotateVaultKey(password)).dispose();
+      await expectFiles(vault);
+      (await vault.rotateVaultKey(password)).dispose();
+      await expectFiles(vault);
+    });
+
+    test('survive a crash at any write', () async {
+      for (var crashAt = 1; ; crashAt++) {
+        await seedConflict();
+        var writes = 0;
+        var crashed = false;
+        final vault = await unlock(
+          store: VaultStore(
+            dir,
+            beforeRename: (_) {
+              if (writes++ == crashAt) {
+                crashed = true;
+                throw const FileSystemException('power cut');
+              }
+            },
+          ),
+        );
+        try {
+          (await vault.rotateVaultKey(password)).dispose();
+        } on FileSystemException {
+          // As meant.
+        }
+        await expectFiles(crashed ? await unlock() : vault);
+        if (!crashed) {
+          expect(crashAt, greaterThan(10));
+          break;
+        }
+        dir.deleteSync(recursive: true);
+        dir.createSync();
+      }
+    });
+
+    /// The vault as 1.3.1 and earlier left it after a rotation: the files
+    /// moved, but these two references still have the old ids.
+    Future<Vault> damaged() async {
+      final (lost, icon) = await seedConflict();
+      final vault = await unlock();
+      (await vault.rotateVaultKey(password)).dispose();
+      final contents = await vault.loadAll();
+      final item = inConflict(contents);
+      final version = Conflict.of(item).versions.single;
+      await vault.putItem(
+        withConflict(
+          item,
+          Conflict()..addVersion(version.copyWith(attachments: [lost])),
+        ),
+      );
+      await vault.putApp(
+        contents.apps.values.single.copyWith(iconBlobId: icon),
+      );
+      return vault;
+    }
+
+    test('are found again after a rotation by an earlier version', () async {
+      final vault = await damaged();
+      final file = Conflict.of(inConflict(await vault.loadAll()))
+          .versions
+          .single
+          .attachments
+          .single;
+      expect(
+        await vault.store.list(ObjectType.blob),
+        isNot(contains(file.blobId)),
+      );
+      expect(await vault.readAttachment(file), fileA);
+    });
+
+    test('are put right by the next rotation', () async {
+      final vault = await damaged();
+      (await vault.rotateVaultKey(password)).dispose();
+      await expectFiles(vault);
+    });
+
+    test('blob GC keeps what an earlier version left behind', () async {
+      final vault = await damaged();
+      for (final wait in [Duration.zero, const Duration(days: 60)]) {
+        clock = clock.add(wait);
+        final report = await BlobCollector(
+          vault: vault,
+          backend: null,
+          now: () => clock,
+        ).run();
+        expect(report.collected, isEmpty);
+        expect(report.waiting, isEmpty);
+      }
+      final state = Directory('${dir.path}.sync');
+      if (state.existsSync()) state.deleteSync(recursive: true);
+    });
+  });
 }

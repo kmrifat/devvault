@@ -501,6 +501,38 @@ void main() {
       },
     );
 
+    test('the files of a conflict survive a rotation', () async {
+      final item = (await ben.vault.loadAll()).items.values.single;
+      final file = await ben.vault.addAttachment(
+        Uint8List.fromList([4, 2]),
+        filename: 'old.jks',
+      );
+      final version = Item.fromJson({
+        ...item.copyWith(attachments: [file]).toJson(),
+        'rev': item.rev.tick(now()).toString(),
+      });
+      await ben.vault.putItem(
+        withConflict(item, Conflict()..addVersion(version)),
+      );
+      await ben.engine.sync();
+      await ana.engine.sync();
+      // Ben edits the item while the key changes twice without him.
+      await edit(ben, item.id, 'sk-2');
+      await ana.engine.rotateKey();
+      await ana.engine.rotateKey();
+      await ben.engine.sync();
+      await ana.engine.sync();
+      for (final d in [ana, ben]) {
+        final stored = (await d.vault.loadAll()).items[item.id]!;
+        final kept = Conflict.of(stored).versions.single.attachments.single;
+        expect(
+          await d.vault.store.list(ObjectType.blob),
+          contains(kept.blobId),
+        );
+        expect(await d.vault.readAttachment(kept), [4, 2]);
+      }
+    });
+
     test('offline: nobody was removed, and nothing changed', () async {
       bucket.failNext(StorageOp.list, const StorageUnavailable('offline'));
       await expectLater(

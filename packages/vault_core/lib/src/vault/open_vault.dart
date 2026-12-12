@@ -44,6 +44,15 @@ sealed class OpenVault {
   String rotatedBlobId(String oldId) =>
       blobIdAfterRotation(_crypto, _key, oldId);
 
+  /// The id the blob [id] is under here. That is [id], except in a record
+  /// that a rotation up to 1.3.1 left with the old id of a file it moved
+  /// (SPEC §9): then it is the id that rotation gave the file.
+  Future<String> currentBlobId(String id) async {
+    if (await store.has(ObjectType.blob, id)) return id;
+    final moved = rotatedBlobId(id);
+    return await store.has(ObjectType.blob, moved) ? moved : id;
+  }
+
   /// Every type of JSON record, in the order they're loaded and rotated.
   static const List<ObjectType> recordTypes = [
     ObjectType.item,
@@ -211,6 +220,17 @@ sealed class OpenVault {
     if (bytes.length > maxAttachmentBytes) {
       throw AttachmentTooLarge(bytes.length);
     }
+    return Attachment(
+      blobId: await addBlob(bytes),
+      filename: filename,
+      mime: mime,
+      size: bytes.length,
+      sha256: _hex(VaultCrypto.sha256(bytes)),
+    );
+  }
+
+  /// Stores [bytes] as a new blob and returns its id.
+  Future<String> addBlob(Uint8List bytes) async {
     final blobId = newId();
     final envelope = Envelope.seal(
       _crypto,
@@ -219,33 +239,33 @@ sealed class OpenVault {
       plaintext: bytes,
     );
     await store.write(ObjectType.blob, blobId, envelope);
-    return Attachment(
-      blobId: blobId,
-      filename: filename,
-      mime: mime,
-      size: bytes.length,
-      sha256: _hex(VaultCrypto.sha256(bytes)),
-    );
+    return blobId;
+  }
+
+  /// The bytes of the blob [id], or null if it is missing or unreadable.
+  Future<Uint8List?> readBlob(String id) async {
+    final current = await currentBlobId(id);
+    final envelope = await store.read(ObjectType.blob, current);
+    if (envelope == null) return null;
+    try {
+      return Envelope.open(
+        _crypto,
+        slot: _slot(ObjectType.blob, current),
+        key: _key,
+        envelope: envelope,
+      );
+    } on DecryptionFailed {
+      return null;
+    }
   }
 
   /// The original file bytes of [attachment], checked against its sha256.
   /// Throws [AttachmentCorrupt] if the blob is missing, unreadable or
   /// doesn't match.
   Future<Uint8List> readAttachment(Attachment attachment) async {
-    final envelope = await store.read(ObjectType.blob, attachment.blobId);
-    if (envelope == null) throw AttachmentCorrupt(attachment.blobId);
-    final Uint8List bytes;
-    try {
-      bytes = Envelope.open(
-        _crypto,
-        slot: _slot(ObjectType.blob, attachment.blobId),
-        key: _key,
-        envelope: envelope,
-      );
-    } on DecryptionFailed {
-      throw AttachmentCorrupt(attachment.blobId);
-    }
-    if (bytes.length != attachment.size ||
+    final bytes = await readBlob(attachment.blobId);
+    if (bytes == null ||
+        bytes.length != attachment.size ||
         _hex(VaultCrypto.sha256(bytes)) != attachment.sha256) {
       throw AttachmentCorrupt(attachment.blobId);
     }

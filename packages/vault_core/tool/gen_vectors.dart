@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:vault_core/src/vault/reencrypt.dart';
 import 'package:vault_core/vault_core.dart';
 
 import 'gen_team_vectors.dart';
@@ -123,6 +124,7 @@ Future<void> generate(Directory out) async {
     'hlc_sorted': hlcs,
     'app_records': _appRecordVectors(),
     'organization_records': _organizationRecordVectors(),
+    'rotated_records': _rotatedRecordVectors(crypto, vk, keyHex(vk)),
   };
   File('${out.path}/vectors.json').writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert(vectors)}\n',
@@ -283,6 +285,101 @@ Future<void> generate(Directory out) async {
 
   // Team vaults (SPEC §11), from their own random stream.
   await generateTeam(out);
+}
+
+/// SPEC §9: records as they were, and what a rotation to the vault key
+/// `vk_hex` makes of them. Every blob id changes, nothing else does.
+List<Map<String, Object?>> _rotatedRecordVectors(
+  VaultCrypto crypto,
+  SecureKey vk,
+  String vkHex,
+) {
+  Map<String, Object?> file(String id, String name) => {
+    'blob_id': id,
+    'filename': name,
+    'mime': 'application/octet-stream',
+    'size': 3,
+    'sha256':
+        '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+  };
+  Map<String, Object?> item(
+    int rev,
+    List<Object?> attachments, {
+    Map<String, Object?>? conflict,
+  }) => {
+    'schema': 1,
+    'id': '3b9d2f61-5c0e-4a7b-9d18-6e2f4a1c8b70',
+    'type': 'android_keystore',
+    'title': 'Upload key',
+    'app_id': null,
+    'platform': null,
+    'environment': null,
+    'tags': <Object?>[],
+    'fields': <String, Object?>{},
+    'attachments': attachments,
+    'expires_at': null,
+    'expires_source': null,
+    'notes': null,
+    'created_at': '2026-10-07T09:00:00Z',
+    'updated_at': '2026-10-07T09:00:00Z',
+    'rev': Hlc(1759827600000, rev, deviceId).toString(),
+    'device_id': deviceId,
+    'conflict': conflict,
+  };
+  const current = 'a1f0c3d2-7b64-4e19-8c05-2d9e6f7a8b01';
+  const lost = 'b2e1d4c3-8c75-4f2a-9d16-3eaf708b9c12';
+  const icon = 'c3d2e5b4-9d86-4a3b-8e27-4fb0819cad23';
+  final records = [
+    (
+      'An item with a file, in conflict with a version that has another',
+      ObjectType.item,
+      item(
+        2,
+        [file(current, 'upload.jks')],
+        conflict: {
+          'versions': [
+            item(1, [file(lost, 'upload-old.jks')]),
+          ],
+          'deletions': <Object?>[],
+        },
+      ),
+    ),
+    (
+      'An app with an icon',
+      ObjectType.app,
+      {
+        'schema': 1,
+        'id': '4cae3072-6d1f-4b8c-8e29-7f305b2d9c81',
+        'name': 'Kitchenly',
+        'bundle_ids': <Object?>[],
+        'package_names': <Object?>[],
+        'icon_blob_id': icon,
+        'created_at': '2026-10-07T09:00:00Z',
+        'updated_at': '2026-10-07T09:00:00Z',
+        'rev': Hlc(1759827600000, 0, deviceId).toString(),
+        'device_id': deviceId,
+      },
+    ),
+  ];
+  return [
+    for (final (about, type, record) in records)
+      {
+        'about': about,
+        'object_type': type.wireName,
+        'vk_hex': vkHex,
+        'record': record,
+        'canonical': utf8.decode(
+          encodeRecord(
+            withBlobIds<SyncedRecord>(
+              type == ObjectType.item
+                  ? Item.fromJson(record)
+                  : AppRecord.fromJson(record),
+              (id) => blobIdAfterRotation(crypto, vk, id),
+            ),
+          ),
+        ),
+      },
+  ];
 }
 
 /// A Markdown note on an app (SPEC §6.2).

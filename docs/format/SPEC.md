@@ -88,7 +88,8 @@ XChaCha20 is used rather than AES-GCM (96-bit nonces).
   deletes.
 - **Blobs are immutable.** Replacing a file writes a new blob under a new id
   and points the item at it. Unreferenced blobs are garbage-collected after a
-  grace period (P2).
+  grace period (P2). An item's attachments, the versions in its `conflict`
+  and an app's `icon_blob_id` are references.
 - Local storage mirrors this layout. Device-local state (sync bookkeeping,
   the pinned key fingerprint) lives **outside** the `<vault_id>/` tree and is
   never uploaded:
@@ -217,8 +218,9 @@ device is asked once.
   local one, merges those records on top (§6.1, ADR-0004), pushes them, and
   only then replaces the local copy. A failure part way leaves the device
   as it was.
-- Attachments that were in the bucket move to their rotated ids (§9); a file
-  that only existed on this device is uploaded as a new blob.
+- Every blob id in those records (§9) that was in the bucket becomes its
+  rotated id; a file that only existed on this device is uploaded as a new
+  blob.
 - A key kept for device-bound unlock (§9.1) is the old one, and is deleted.
 
 ---
@@ -623,9 +625,21 @@ shown    = 14 groups of 4 joined by "-", e.g. K7QF-2M9X-RT4C-…
   "devvault/v1/rotated-blob|" old_id)`. A resumed rotation finds the blobs it
   already wrote.
 - **Records:** each item, app, organization and tombstone is opened with
-  the old VK (or skipped if the new VK already opens it), item attachments
-  are pointed at the derived blob ids, and the record is re-encrypted in
-  place.
+  the old VK (or skipped if the new VK already opens it), every blob id in
+  it is replaced by the derived one, and the record is re-encrypted in
+  place. The blob ids in a record are:
+  - an item's `attachments[].blob_id`;
+  - the `attachments[].blob_id` of each of its `conflict.versions[]`;
+  - an app's `icon_blob_id`.
+- **References an earlier client left behind.** DevVault up to 1.3.1 replaced
+  only an item's own attachments. A conflict's versions and an app's icon
+  kept the old id, while the blob moved. When a record names a blob that
+  doesn't exist, a reader SHOULD look for it under the id derived from that
+  one with the **current** VK. Garbage collection MUST count that blob as
+  referenced, and the next rotation MUST derive the new id from where the
+  blob is, not from the old reference.
+- `docs/format/vectors/vectors.json` (`rotated_records`) holds records and
+  the exact plaintext a rotation to the VK `vk_hex` makes of each.
 - `vault.json` is written last: new KDF salt, both wraps for the new VK, a
   new `vk_id`. Then the journal and the old blobs are deleted.
 - **Resuming:** a password unlock that finds a journal it can open finishes

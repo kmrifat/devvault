@@ -584,15 +584,22 @@ class SyncEngine extends RecordSyncEngine {
 
     // 1. Rescue what changed here, while the old key still opens it.
     final state = await stateStore.load();
+    final uploaded = {
+      for (final key in state.remote.keys)
+        if (_slotOf(key) case (ObjectType.blob, final id)) id,
+    };
     final rescued = <_Rescued>[];
+    // Files that exist only here, by blob id.
+    final files = <String, Uint8List>{};
     for (final key in await pendingChanges()) {
       final slot = _slotOf(key);
       if (slot == null || slot.$1 == ObjectType.blob) continue;
       final (type, id) = slot;
       final bytes = await vault.store.read(type, id);
       if (bytes == null) continue; // a deletion: its tombstone is rescued
-      final local = vault.openRecord(type, id, bytes);
-      if (local == null) continue;
+      final opened = vault.openRecord(type, id, bytes);
+      if (opened == null) continue;
+      final local = await _withCurrentBlobIds(opened);
       // For a deletion, the base is the item as it was last synced: the
       // deletion only wins if nobody edited it since (ADR-0004).
       final (baseType, baseKey) = local is Tombstone
@@ -602,22 +609,16 @@ class SyncEngine extends RecordSyncEngine {
       final base = baseBytes == null
           ? null
           : vault.openRecord(baseType, id, baseBytes);
-      final files = <String, Uint8List>{};
-      if (local is Item) {
-        for (final a in local.attachments) {
-          try {
-            files[a.blobId] = await vault.readAttachment(a);
-          } on AttachmentCorrupt {
-            // Not here: the rotation carried it over, or it's lost anyway.
-          }
-        }
+      for (final id in blobIdsOf(local)) {
+        if (uploaded.contains(id) || files.containsKey(id)) continue;
+        // Null when it isn't here: the rotation carried it over, or it's
+        // lost anyway.
+        if (await vault.readBlob(id) case final bytes?) files[id] = bytes;
       }
-      rescued.add(_Rescued(local, base, files));
+      rescued.add(
+        _Rescued(local, base == null ? null : await _withCurrentBlobIds(base)),
+      );
     }
-    final uploaded = {
-      for (final key in state.remote.keys)
-        if (_slotOf(key) case (ObjectType.blob, final id)) id,
-    };
 
     // 2. Build the vault as the bucket has it, next to this one, and put
     //    the edits back on top. Until the swap below, a failure (offline,
@@ -648,8 +649,9 @@ class SyncEngine extends RecordSyncEngine {
         now: _now,
       );
       await engine.sync();
+      final moved = <String, String>{};
       for (final r in rescued) {
-        conflicts += await engine._reapply(r, uploaded);
+        conflicts += await engine._reapply(r, files, moved);
       }
       if (rescued.isNotEmpty) await engine.sync();
     } catch (_) {
@@ -682,12 +684,25 @@ class SyncEngine extends RecordSyncEngine {
 
   /// Merges one rescued record into the adopted vault. Returns 1 when the
   /// merge kept a conflict.
-  Future<int> _reapply(_Rescued r, Set<String> uploaded) async {
-    Future<Item> moveFiles(Item item) async => item.copyWith(
-      attachments: [
-        for (final a in item.attachments) await _moveFile(a, r.files, uploaded),
-      ],
-    );
+  ///
+  /// [files] are the ones that existed only here; each is added as a new
+  /// blob, once, and its new id kept in [moved]. Any other file has the id
+  /// the rotation gave it.
+  Future<int> _reapply(
+    _Rescued r,
+    Map<String, Uint8List> files,
+    Map<String, String> moved,
+  ) async {
+    Future<T> moveFiles<T extends SyncedRecord>(T record) async {
+      for (final id in blobIdsOf(record)) {
+        if (moved.containsKey(id)) continue;
+        final bytes = files[id];
+        moved[id] = bytes == null
+            ? vault.rotatedBlobId(id)
+            : await vault.addBlob(bytes);
+      }
+      return withBlobIds(record, (id) => moved[id]!);
+    }
 
     switch (r.local) {
       case final Item local:
@@ -708,15 +723,15 @@ class SyncEngine extends RecordSyncEngine {
         await vault.putItem(kept);
         return 0;
       case final AppRecord local:
+        final mine = await moveFiles(local);
+        final base = r.base is AppRecord
+            ? await moveFiles(r.base! as AppRecord)
+            : null;
         final theirs = (await vault.loadAll()).apps[local.id];
         await vault.putApp(
           theirs == null
-              ? local
-              : mergeApps(
-                  base: r.base is AppRecord ? r.base! as AppRecord : null,
-                  local: local,
-                  remote: theirs,
-                ),
+              ? mine
+              : mergeApps(base: base, local: mine, remote: theirs),
         );
         return 0;
       case final OrganizationRecord local:
@@ -753,26 +768,13 @@ class SyncEngine extends RecordSyncEngine {
     return 0;
   }
 
-  /// Where [a]'s file lives under the new key: the id the rotation gave it
-  /// if it was in the bucket, a new blob if it only existed here.
-  Future<Attachment> _moveFile(
-    Attachment a,
-    Map<String, Uint8List> files,
-    Set<String> uploaded,
-  ) async {
-    final rotated = vault.rotatedBlobId(a.blobId);
-    final bytes = files[a.blobId];
-    if (uploaded.contains(a.blobId) || bytes == null) {
-      return Attachment(
-        blobId: rotated,
-        filename: a.filename,
-        mime: a.mime,
-        size: a.size,
-        sha256: a.sha256,
-        unknownFields: a.unknownFields,
-      );
-    }
-    return vault.addAttachment(bytes, filename: a.filename, mime: a.mime);
+  /// [record] pointing at the blobs as they are here, for one that an
+  /// earlier version's rotation left with old ids.
+  Future<SyncedRecord> _withCurrentBlobIds(SyncedRecord record) async {
+    final ids = {
+      for (final id in blobIdsOf(record)) id: await vault.currentBlobId(id),
+    };
+    return withBlobIds(record, (id) => ids[id]!);
   }
 
   Future<Tombstone?> _localTombstone(String id) async {
@@ -813,13 +815,12 @@ class KeyAdoption {
 }
 
 /// A record changed here, opened with the old key, with its last synced
-/// version and the bytes of its files.
+/// version.
 class _Rescued {
-  _Rescued(this.local, this.base, this.files);
+  _Rescued(this.local, this.base);
 
   final SyncedRecord local;
   final SyncedRecord? base;
-  final Map<String, Uint8List> files;
 }
 
 /// `items/<id>.enc` to (item, id), blobs included; null for anything else.

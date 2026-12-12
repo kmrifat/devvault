@@ -307,20 +307,26 @@ class TeamSyncEngine extends RecordSyncEngine {
   /// A blob's id depends on every key it has been through, so a device that
   /// missed a rotation has other ids for the same files. The bucket's count.
   @override
-  Item _sameFiles(Item mine, Item theirs) => mine.copyWith(
-    attachments: [
-      for (final a in mine.attachments)
-        theirs.attachments
-                .where(
-                  (t) =>
-                      t.sha256 == a.sha256 &&
-                      t.filename == a.filename &&
-                      t.size == a.size,
-                )
-                .firstOrNull ??
-            a,
-    ],
-  );
+  Item _sameFiles(Item mine, Item theirs) {
+    List<Attachment> filesOf(Item item) => [
+      ...item.attachments,
+      for (final v in Conflict.of(item).versions) ...v.attachments,
+    ];
+    final known = filesOf(theirs);
+    final ids = {
+      for (final a in filesOf(mine))
+        a.blobId: known
+            .where(
+              (t) =>
+                  t.sha256 == a.sha256 &&
+                  t.filename == a.filename &&
+                  t.size == a.size,
+            )
+            .firstOrNull
+            ?.blobId,
+    };
+    return withBlobIds(mine, (id) => ids[id] ?? id);
+  }
 
   // ----------------------------------------------------------------- join
 

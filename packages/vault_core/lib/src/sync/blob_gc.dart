@@ -1,6 +1,6 @@
 import '../format/envelope.dart';
+import '../vault/reencrypt.dart';
 import '../vault/vault.dart';
-import 'merge.dart';
 import 'storage_backend.dart';
 import 'sync_state.dart';
 
@@ -22,12 +22,13 @@ class BlobGcReport {
 
 /// Removes file blobs nothing uses any more (P2-12).
 ///
-/// A blob is referenced by an item's attachments, or by a version kept in
-/// an item's conflict. One that nothing references is deleted, locally and
-/// in storage, only after it has stayed unreferenced on this device for
-/// [grace] (30 days). That also covers a blob another device has uploaded
-/// but whose item hasn't arrived yet, and a file of an item deleted
-/// recently. A dry run reports without deleting or recording anything.
+/// A blob is referenced by an item's attachments, by a version kept in an
+/// item's conflict, or as an app's icon. One that nothing references is
+/// deleted, locally and in storage, only after it has stayed unreferenced
+/// on this device for [grace] (30 days). That also covers a blob another
+/// device has uploaded but whose item hasn't arrived yet, and a file of an
+/// item deleted recently. A dry run reports without deleting or recording
+/// anything.
 class BlobCollector {
   BlobCollector({
     required this.vault,
@@ -61,11 +62,13 @@ class BlobCollector {
 
     final contents = await vault.loadAll();
     final referenced = <String>{
-      for (final item in contents.items.values) ...[
-        for (final a in item.attachments) a.blobId,
-        for (final version in Conflict.of(item).versions)
-          for (final a in version.attachments) a.blobId,
-      ],
+      for (final record in [...contents.items.values, ...contents.apps.values])
+        for (final id in blobIdsOf(record)) ...[
+          id,
+          // Where a file is if an earlier version's rotation moved it and
+          // left the old id in the record (OpenVault.currentBlobId).
+          vault.rotatedBlobId(id),
+        ],
     };
 
     final prefix = '$rootPrefix${vault.vaultId}/${ObjectType.blob.folder}/';
