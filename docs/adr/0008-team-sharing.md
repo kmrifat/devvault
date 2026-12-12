@@ -77,6 +77,10 @@ two public keys. The list names the vault, its own version number and the
 - **Each device pins** the version, the hash and the owners of the newest
   list it accepted. It refuses an older version, a different list under the
   same version, and a list that its pinned owners didn't authorise.
+- **Each list names the hash of the one before it**, so the current signature
+  covers the whole history. Otherwise somebody with the bucket could alter an
+  old entry that up-to-date devices no longer look at, and the next owner
+  would publish the damage for good.
 - **Owners can change.** If Ana makes Ben an owner and Ben then removes Ana,
   a device that was offline throughout knows only Ana. So `vault.json` keeps
   the lists where the set of owners changed, and a reader walks them: each
@@ -207,7 +211,8 @@ or refuses it.
 - Can write, change or delete any record, whatever their role, if their S3
   key allows it. They can write any `device_id` into it: records aren't
   signed, so **the app can't prove who changed what** and must not claim to.
-- Cannot change members or roles, or rotate the VK.
+- Cannot change members or roles, or rotate the VK. (One who used to be an
+  owner: see below.)
 
 **An owner with bad intent**
 - Can do all of that, and add or remove anyone, the other owners included.
@@ -218,10 +223,12 @@ or refuses it.
   of objects if the bucket keeps versions, or if their S3 key still works.
 - Cannot open anything written after the rotation.
 - With a bucket key that still works, can do what a bucket-write attacker
-  can. Objects sealed under the old VK are refused once the rotation is
-  committed.
-- **If they were an owner**, can still sign a list that a device will accept
-  if that device hasn't seen the removal. Any device that has seen it
+  can. Objects sealed under the old VK are refused, except what the rotating
+  device finds in the one listing it takes right after its commit. Something
+  planted in that moment would be taken for a colleague's late edit, so the
+  bucket key is best revoked first.
+- **If they were an owner**, removed or only demoted, can still sign a list that a device will accept
+  if that device hasn't seen the change. Any device that has seen it
   refuses. This needs write access to the bucket too, which is one more
   reason to revoke the key.
 
