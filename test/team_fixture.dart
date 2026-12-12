@@ -19,6 +19,9 @@ class TeamFixture {
   final bucket = MemoryBackend();
   final credentials = MemoryCredentialStore();
 
+  /// What the storage can do, for tests where it can't do enough.
+  StorageCapabilities capabilities = StorageCapabilities.full;
+
   static const settings = SyncSettings(
     accountId: '0123456789abcdef0123456789abcdef',
     bucket: 'acme-devvault',
@@ -37,9 +40,7 @@ class TeamFixture {
   List<Override> get storage => [
     credentialStoreProvider.overrideWithValue(credentials),
     storageBackendFactoryProvider.overrideWithValue((_, _) => bucket),
-    storageProbeProvider.overrideWithValue(
-      (_, _, _) async => StorageCapabilities.full,
-    ),
+    storageProbeProvider.overrideWithValue((_, _, _) async => capabilities),
   ];
 
   TeamVaults _teams(WidgetTester tester) =>
@@ -94,10 +95,6 @@ class TeamFixture {
 
   VaultCrypto _crypto(WidgetTester tester) =>
       appContainer(tester).read(cryptoProvider);
-
-  /// What the storage can do, for tests where it can't do enough.
-  Override probing(StorageCapabilities capabilities) =>
-      storageProbeProvider.overrideWithValue((_, _, _) async => capabilities);
 
   TeamSyncEngine? _theirs;
 

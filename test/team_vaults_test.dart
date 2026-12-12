@@ -60,7 +60,7 @@ class _Computer {
     container.dispose();
     container = open();
     await session.unlock(testPassword);
-    await teams.identity(); // waits for the vaults to open
+    await teams.ready;
   }
 
   VaultSessionNotifier get session =>
@@ -220,7 +220,7 @@ void main() {
     final second = _Computer(dir, bucket, MemoryBackend());
     open.add(second);
     await second.session.unlock(testPassword);
-    await second.teams.identity();
+    await second.teams.ready;
     expect(second.states.single.name, 'Acme mobile');
     expect(second.states.single.problem!.kind, TeamProblemKind.notHere);
     await second.teams.fetch(id, settings: _settings, credentials: _keys);
@@ -373,7 +373,7 @@ void main() {
       final again = _Computer(ana.dir, bucket, MemoryBackend());
       open.add(again);
       await again.session.unlock(testPassword);
-      await again.teams.identity();
+      await again.teams.ready;
       expect(again.states.single.isOpen, isTrue);
     },
   );

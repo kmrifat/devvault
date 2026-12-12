@@ -259,12 +259,10 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
     _identities.clear();
   }
 
-  /// Opens every vault the personal vault lists that isn't open yet.
-  Future<void> _openAll() async {
-    final session = _unlocked;
-    if (session == null) return;
-    final items = session.vaults.first.index.teamItems;
-    for (final item in TeamItems.identitiesIn(items)) {
+  void _loadIdentities(Unlocked session) {
+    for (final item in TeamItems.identitiesIn(
+      session.vaults.first.index.teamItems,
+    )) {
       if (_identities.containsKey(item.id)) continue;
       try {
         _identities[item.id] = TeamItems.identityOf(_crypto, item);
@@ -272,6 +270,18 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
         continue; // reported when a vault needs it, never replaced
       }
     }
+  }
+
+  /// Done once every vault that was listed at unlock is open, or says why
+  /// it isn't.
+  Future<void> get ready => _opening;
+
+  /// Opens every vault the personal vault lists that isn't open yet.
+  Future<void> _openAll() async {
+    final session = _unlocked;
+    if (session == null) return;
+    _loadIdentities(session);
+    final items = session.vaults.first.index.teamItems;
     for (final item in items) {
       if (item.typeName != TeamItems.vaultType) continue;
       final TeamLink link;
@@ -580,9 +590,9 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
   /// This person's identity, made and kept in the personal vault the first
   /// time. Belongs to this class: don't dispose it.
   Future<IdentityKeys> identity() async {
-    await _opening;
     final session = _unlocked;
     if (session == null) throw StateError('The vault is locked');
+    _loadIdentities(session);
     final items = TeamItems.identitiesIn(session.vaults.first.index.teamItems);
     for (final item in items) {
       if (_identities[item.id] case final identity?) return identity;
@@ -704,7 +714,6 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
     required SyncSettings settings,
     required AwsCredentials credentials,
   }) async {
-    await _opening;
     final link = _unlocked!.vaults.first.index.teamItems
         .where((i) => i.typeName == TeamItems.vaultType)
         .map(TeamLink.of)
