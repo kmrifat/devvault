@@ -57,3 +57,8 @@ test/screenshots/failures/
 
 # Local-only files
 *.local.json
+
+# The private team package and what adds it to the workspace, in official
+# builds only (tool/release/with_team.sh, ADR-0008)
+/packages/devvault_team/
+/pubspec_overrides.yaml
