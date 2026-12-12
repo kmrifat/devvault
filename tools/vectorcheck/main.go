@@ -31,6 +31,7 @@ import (
 var typeCodes = map[string]byte{
 	"item": 1, "app": 2, "blob": 3, "tombstone": 4,
 	"vk_wrap_password": 5, "vk_wrap_recovery": 6, "organization": 7,
+	"member_names": 8,
 }
 
 var folders = map[string]string{
