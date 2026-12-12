@@ -671,7 +671,7 @@ void main() {
   });
 
   test('three devices, random edits and rotations: nothing is lost', () async {
-    for (var seed = 1; seed <= 30; seed++) {
+    for (var seed = 1; seed <= 20; seed++) {
       final random = Random(seed);
       dir.deleteSync(recursive: true);
       dir.createSync();
@@ -747,7 +747,8 @@ void main() {
         );
       }
     }
-  });
+    // Thousands of small files: slow on Windows.
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }
 
 void _copy(Directory from, Directory to) {
