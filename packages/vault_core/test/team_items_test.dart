@@ -136,6 +136,8 @@ void main() {
     expect(index.items.keys, [_b]);
     expect(index.all, [secret]);
     expect(index.teamItems.single.title, 'v1');
+    expect(TeamItems.isTeamItem(item('team_something_new', {})), isTrue);
+    expect(TeamItems.isTeamItem(item('teamwork', {})), isFalse);
     expect(index.filter(query: 'v1'), isEmpty);
   });
 }

@@ -849,12 +849,52 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
   Future<void> rotateKey(String vaultId) =>
       _run(vaultId, (engine) => engine.rotateKey());
 
+  /// Keeps something of the app's own in the vault, for every member's
+  /// device: an item whose [typeName] starts with `team_`, which nothing
+  /// lists (SPEC §11.3). With [replaces], that item takes it over. This works
+  /// in a vault [EditPolicy] has made read-only, but not for a viewer.
+  Future<void> saveOwnItem(
+    String vaultId, {
+    required String typeName,
+    required String title,
+    required Map<String, Object?> fields,
+    Item? replaces,
+  }) => _run(vaultId, (engine) async {
+    final vault = engine.vault;
+    if (!typeName.startsWith('team_')) {
+      throw ArgumentError.value(typeName, 'typeName', 'must start with team_');
+    }
+    if (!vault.canEdit) {
+      throw VaultReadOnly(editBlockOf(vault, EditPolicy())!);
+    }
+    final fresh = vault.newTeamItem(
+      typeName: typeName,
+      title: title,
+      extraFields: fields,
+    );
+    await vault.putItem(
+      replaces == null
+          ? fresh
+          : Item(
+              id: replaces.id,
+              typeName: typeName,
+              title: title,
+              createdAt: replaces.createdAt,
+              updatedAt: fresh.updatedAt,
+              rev: replaces.rev,
+              deviceId: replaces.deviceId,
+              unknownFields: {...replaces.unknownFields, ...fields},
+            ),
+    );
+    await engine.sync();
+  });
+
   /// Removes [memberId] and returns the items that were in the vault then:
   /// that person may have a copy of each. [RemovalUnconfirmed] means the
   /// storage didn't answer; it isn't done until a later sync says so.
   Future<List<Item>> removeMember(String vaultId, String memberId) =>
       _run(vaultId, (engine) async {
-        final exposed = (await engine.vault.loadAll()).items.values.toList();
+        final exposed = VaultIndex(await engine.vault.loadAll()).all;
         await engine.removeMembers({memberId});
         return exposed;
       });

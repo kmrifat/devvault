@@ -435,4 +435,40 @@ void main() {
       throwsA(isA<RecoveryKeyFormatException>()),
     );
   });
+
+  test('the app can keep something of its own in a team vault', () async {
+    final ana = await computer(), ben = await computer();
+    final id = await create(ana);
+    await invite(ana, ben, id, role: TeamRole.viewer);
+    ana.container.read(editPolicyProvider).rule = (_) => 'The trial ended.';
+    await ana.teams.saveOwnItem(
+      id,
+      typeName: 'team_note',
+      title: 'Note',
+      fields: {'note': 1},
+    );
+    await ben.teams.syncNow(id);
+    final index = ben.unlocked.entry(id)!.index;
+    expect(index.items, isEmpty);
+    expect(index.teamItems.single.unknownFields['note'], 1);
+    final mine = ana.unlocked.entry(id)!.index.teamItems.single;
+    await ana.teams.saveOwnItem(
+      id,
+      typeName: 'team_note',
+      title: 'Note',
+      fields: {'note': 2},
+      replaces: mine,
+    );
+    final items = ana.unlocked.entry(id)!.index.teamItems;
+    expect(items.single.unknownFields['note'], 2);
+    await expectLater(
+      ben.teams.saveOwnItem(
+        id,
+        typeName: 'team_note',
+        title: 'x',
+        fields: const {},
+      ),
+      throwsA(isA<VaultReadOnly>()),
+    );
+  });
 }

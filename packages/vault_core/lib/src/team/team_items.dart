@@ -15,8 +15,9 @@ abstract final class TeamItems {
   static const String identityType = 'team_identity';
   static const String vaultType = 'team_vault';
 
-  static bool isTeamItem(Item item) =>
-      item.typeName == identityType || item.typeName == vaultType;
+  /// Any item whose type starts with `team_` is a client's own (SPEC §11.3):
+  /// a team build keeps others than the two above.
+  static bool isTeamItem(Item item) => item.typeName.startsWith('team_');
 
   /// The extra top-level field of an identity item. **Secret.**
   static Map<String, Object?> identityFields(IdentityKeys identity) => {

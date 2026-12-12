@@ -791,6 +791,8 @@ type `team_identity` with one extra top-level field:
 - A client that knows the type MUST NOT list it with the user's
   credentials, offer it for editing, or give it to an agent or an export. It
   MUST warn before deleting it: an identity nobody has a copy of is gone.
+- That goes for **every** item whose type starts with `team_`, known or not,
+  in a personal or a team vault: it is something a client keeps for itself.
 - `identity` never changes. A new identity is a new item.
 - Two devices that were offline can each create one. Both are kept and both
   work. New join requests use the one with the lowest `created_at`, then the
