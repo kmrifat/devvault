@@ -434,9 +434,12 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
-    /// Gives sync's real I/O, and its timers, time until [done].
+    /// Gives sync's real I/O, and its timers, time until [done]. Each file
+    /// operation takes a step of its own, and the sample vault's first sync
+    /// takes about 400, so the limit is well above that. At 10 ms a step it
+    /// stays under sync's 60-second timer.
     Future<void> runUntil(WidgetTester tester, bool Function() done) async {
-      for (var i = 0; i < 500 && !done(); i++) {
+      for (var i = 0; i < 3000 && !done(); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
