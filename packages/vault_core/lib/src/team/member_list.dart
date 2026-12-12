@@ -303,6 +303,10 @@ class MemberNames {
     }
   }
 
+  /// Whether [name] can be a vault's or a member's name (SPEC §11.6): what
+  /// a form checks before it asks for one.
+  static bool isValid(String name) => TeamFormat.isValidName(name);
+
   /// The vault's name, as its creator typed it.
   final String vault;
 

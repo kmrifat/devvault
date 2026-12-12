@@ -602,6 +602,26 @@ class TeamVaults extends Notifier<List<TeamVaultState>> {
     return identity;
   }
 
+  /// Takes the key of a printed owner ([IdentityKeys.toPrinted]) into the
+  /// personal vault, as one more identity to open team vaults with. It isn't
+  /// used for new join requests. Throws [RecoveryKeyFormatException] for a
+  /// typo.
+  Future<void> addPrintedIdentity(String text) async {
+    await identity();
+    final printed = IdentityKeys.fromPrinted(_crypto, text);
+    if (_identities.values.any((i) => i.publicKeys == printed.publicKeys)) {
+      printed.dispose();
+      return;
+    }
+    final item = _unlocked!.personal.newTeamItem(
+      typeName: TeamItems.identityType,
+      title: 'Printed owner',
+      extraFields: TeamItems.identityFields(printed),
+    );
+    _identities[item.id] = printed;
+    await _savePersonal(item);
+  }
+
   /// What to send an owner to be added to their vault.
   Future<JoinRequest> joinRequest(String name) async =>
       JoinRequest.create(await identity(), name);

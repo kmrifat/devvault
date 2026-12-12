@@ -391,4 +391,48 @@ void main() {
     expect(bucket.keys, contains('$id/vault.json'));
     expect(ana.container.read(agentBridgeProvider).prompts, isEmpty);
   });
+
+  test('everything lost but the paper: a printed owner gets back in', () async {
+    final ana = await computer();
+    final id = await create(ana);
+    await ana.add(id, 'Stripe');
+    await ana.teams.syncNow(id);
+    final printed = IdentityKeys.generate(testCrypto);
+    final paper = printed.toPrinted();
+    final invitation = await ana.teams.addMember(
+      id,
+      JoinRequest.create(printed, 'Printed owner'),
+      confirmedFingerprint: printed.publicKeys.fingerprint,
+      role: TeamRole.owner,
+    );
+    printed.dispose();
+    // Later changes don't matter: the paper's pin still leads to them.
+    await ana.teams.rotateKey(id);
+
+    final fresh = await computer();
+    await expectLater(
+      fresh.teams.join(
+        invitation: invitation,
+        confirmedFingerprint: invitation.fingerprint,
+        settings: _settings,
+        credentials: _keys,
+      ),
+      throwsA(isA<NotAMember>()),
+    );
+    await fresh.teams.addPrintedIdentity(paper);
+    await fresh.teams.addPrintedIdentity(paper); // twice is once
+    await fresh.teams.join(
+      invitation: invitation,
+      confirmedFingerprint: invitation.fingerprint,
+      settings: _settings,
+      credentials: _keys,
+    );
+    expect(fresh.titles(id), ['Stripe']);
+    expect((fresh.unlocked.entry(id)!.vault as TeamVault).isOwner, isTrue);
+    expect(fresh.unlocked.vaults.first.index.teamItems, hasLength(3));
+    await expectLater(
+      fresh.teams.addPrintedIdentity('not a key'),
+      throwsA(isA<RecoveryKeyFormatException>()),
+    );
+  });
 }

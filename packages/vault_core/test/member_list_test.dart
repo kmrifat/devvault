@@ -446,6 +446,12 @@ void main() {
   });
 
   group('names', () {
+    test('a form can check one before using it', () {
+      expect(MemberNames.isValid('Ana Díaz'), isTrue);
+      expect(MemberNames.isValid(' Ana'), isFalse);
+      expect(MemberNames.isValid(''), isFalse);
+    });
+
     test('open with the vault key only, for this vault only', () {
       final l = list(1, {'ana': 'owner', 'ben': 'editor'}, by: 'ana').list;
       final names = MemberNames.open(crypto, l, vk)!;
