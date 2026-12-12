@@ -270,6 +270,58 @@ func verifyLists(vaultID string, entries []signedList, p pin) (memberList, error
 	return current, nil
 }
 
+type teamHeader struct {
+	Format        string            `json:"format"`
+	FormatVersion int               `json:"format_version"`
+	VaultType     string            `json:"vault_type"`
+	VaultID       string            `json:"vault_id"`
+	MemberLists   []signedList      `json:"member_lists"`
+	WrappedVk     map[string][]byte `json:"wrapped_vk"`
+}
+
+// SPEC §11.6
+func parseTeamHeader(data []byte) (teamHeader, error) {
+	var h teamHeader
+	if err := json.Unmarshal(data, &h); err != nil {
+		return h, err
+	}
+	if h.Format != "devvault" || h.FormatVersion != 2 || h.VaultType != "team" {
+		return h, errMalformed
+	}
+	return h, nil
+}
+
+// openTeamVault is what a member's device does with a vault.json (SPEC
+// §11.8, §11.7): check the lists against its pin, then open its own wrap.
+func openTeamVault(h teamHeader, vaultID string, p pin, id identity) (memberList, []byte, error) {
+	if h.VaultID != vaultID {
+		return memberList{}, nil, errMalformed
+	}
+	l, err := verifyLists(vaultID, h.MemberLists, p)
+	if err != nil {
+		return l, nil, err
+	}
+	for _, m := range l.Members {
+		if bytes.Equal(m.SignPublic, id.signPublic()) && bytes.Equal(m.BoxPublic, id.boxPublic) {
+			vk, err := openWrap(id, vaultID, m.ID, l.VkID, h.WrappedVk[m.ID])
+			return l, vk, err
+		}
+	}
+	return l, nil, errors.New("not a member")
+}
+
+type invitation struct {
+	VaultID string `json:"vault_id"`
+	pin
+}
+
+func parseInvitation(text string) (invitation, []byte) {
+	payload := must(base64.RawURLEncoding.DecodeString(strings.TrimPrefix(text, "devvault-team:1:")))
+	var i invitation
+	must(0, json.Unmarshal(payload, &i))
+	return i, payload
+}
+
 type teamVectors struct {
 	Identities []struct {
 		Name        string `json:"name"`
@@ -306,6 +358,12 @@ type teamVectors struct {
 		MemberLists []signedList `json:"member_lists"`
 		Result      string       `json:"result"`
 	} `json:"member_list_chains"`
+	VaultJSON struct {
+		Vk         []byte `json:"vk"`
+		Created    string `json:"created"`
+		WithBen    string `json:"with_ben"`
+		Invitation string `json:"invitation"`
+	} `json:"vault_json"`
 }
 
 func checkTeam(dir string) {
@@ -317,6 +375,7 @@ func checkTeam(dir string) {
 	checkIdentities(v)
 	checkMemberWraps(v)
 	checkMemberLists(v)
+	checkTeamHeader(v)
 }
 
 func checkIdentities(v teamVectors) {
@@ -399,14 +458,9 @@ func checkMemberLists(v teamVectors) {
 		fail("member names")
 	}
 
-	payload := must(base64.RawURLEncoding.DecodeString(strings.TrimPrefix(one.Invitation, "devvault-team:1:")))
-	var invitation struct {
-		VaultID string `json:"vault_id"`
-		pin
-	}
-	must(0, json.Unmarshal(payload, &invitation))
-	if invitation.VaultID != one.VaultID || invitation.Version != l.Version || invitation.ListHash != one.ListHash ||
-		!reflect.DeepEqual(invitation.Owners, l.owners()) ||
+	invited, payload := parseInvitation(one.Invitation)
+	if invited.VaultID != one.VaultID || invited.Version != l.Version || invited.ListHash != one.ListHash ||
+		!reflect.DeepEqual(invited.Owners, l.owners()) ||
 		fingerprint("invitation", payload) != one.InvitationFingerprint {
 		fail("invitation")
 	}
@@ -430,4 +484,34 @@ func checkMemberLists(v teamVectors) {
 		}
 	}
 	ok("member list chains (%d)", len(v.MemberListChains))
+}
+
+func checkTeamHeader(v teamVectors) {
+	ana, ben := deriveIdentity(v.Identities[0].Seed), deriveIdentity(v.Identities[1].Seed)
+	created := must(parseTeamHeader([]byte(v.VaultJSON.Created)))
+	withBen := must(parseTeamHeader([]byte(v.VaultJSON.WithBen)))
+	invited, _ := parseInvitation(v.VaultJSON.Invitation)
+
+	// Ana's device pinned the list it made.
+	first := must(parseList(created.MemberLists[0].List, created.VaultID))
+	own := pin{Version: 1, ListHash: listHash(created.MemberLists[0].List), Owners: first.owners()}
+	for _, c := range []struct {
+		about  string
+		header teamHeader
+		pin    pin
+		id     identity
+		opens  bool
+	}{
+		{"Ana opens the new vault", created, own, ana, true},
+		{"Ben is not in it yet", created, own, ben, false},
+		{"Ana opens it with Ben added", withBen, own, ana, true},
+		{"Ben opens it from his invitation", withBen, invited.pin, ben, true},
+		{"rolled back for Ben", created, invited.pin, ben, false},
+	} {
+		_, vk, err := openTeamVault(c.header, invited.VaultID, c.pin, c.id)
+		if (err == nil) != c.opens || c.opens && !bytes.Equal(vk, v.VaultJSON.Vk) {
+			fail("team vault.json: %s: %v", c.about, err)
+		}
+	}
+	ok("team vault.json: created, member added, opened by each")
 }

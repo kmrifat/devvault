@@ -34,7 +34,9 @@ export 'src/team/invitation.dart';
 export 'src/team/join_request.dart';
 export 'src/team/member_list.dart';
 export 'src/team/member_wrap.dart';
+export 'src/team/team_vault_header.dart';
 export 'src/vault/vault.dart';
 
-/// Version of the on-disk and in-bucket vault format this package writes.
+/// Version of the on-disk and in-bucket format this package writes for
+/// personal vaults. A team `vault.json` has `TeamVaultHeader.formatVersion`.
 const int vaultFormatVersion = 1;

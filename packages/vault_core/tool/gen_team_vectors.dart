@@ -34,6 +34,7 @@ Future<void> generateTeam(Directory out) async {
     ],
     'member_wraps': _memberWraps(crypto, [ana, ben]),
     ..._memberLists(crypto, [ana, ben]),
+    'vault_json': _vaultJson(crypto, ana, ben),
   };
   File('${out.path}/team.json').writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert(vectors)}\n',
@@ -238,5 +239,36 @@ Map<String, Object?> _memberLists(
           }(),
         },
     ],
+  };
+}
+
+/// SPEC §11.6, §11.9: a vault Ana creates, and the same vault with Ben in
+/// it, each as the exact text of its `vault.json`.
+Map<String, Object?> _vaultJson(
+  VaultCrypto crypto,
+  IdentityKeys ana,
+  IdentityKeys ben,
+) {
+  final (created, vk) = TeamMembership.create(
+    crypto,
+    identity: ana,
+    vaultName: 'Acme mobile',
+    memberName: 'Ana',
+    now: DateTime.utc(2026, 12, 12, 9),
+  );
+  final added = TeamMembership.addMember(
+    crypto,
+    created,
+    owner: ana,
+    vaultKey: vk,
+    request: JoinRequest.create(ben, 'Ben Çelik'),
+    role: TeamRole.editor,
+    now: DateTime.utc(2026, 12, 12, 10),
+  );
+  return {
+    'vk': base64.encode(vk.extractBytes()),
+    'created': created.toJsonString(),
+    'with_ben': added.toJsonString(),
+    'invitation': Invitation.create(added.vaultId, added.pin).text,
   };
 }

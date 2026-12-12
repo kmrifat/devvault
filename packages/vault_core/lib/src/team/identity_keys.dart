@@ -51,6 +51,10 @@ class MemberKeys {
   String get fingerprint =>
       TeamFormat.fingerprint('identity', [...signPublic, ...boxPublic]);
 
+  /// Whether [other] has either of these two keys.
+  bool sharesAKeyWith(MemberKeys other) =>
+      _same(other.signPublic, signPublic) || _same(other.boxPublic, boxPublic);
+
   @override
   bool operator ==(Object other) =>
       other is MemberKeys &&
