@@ -144,7 +144,7 @@ void main() {
 
 /// [record] encrypted for its slot, as a newer client would store it
 /// ([Vault.putOrganization] refuses a read-only record).
-Uint8List _sealed(Vault vault, OrganizationRecord record) {
+Uint8List _sealed(OpenVault vault, OrganizationRecord record) {
   final key = testCrypto.keyFromBytes(
     vault.withVaultKeyBytes(Uint8List.fromList),
   );

@@ -68,11 +68,15 @@ class SecretPromptItem {
     required this.item,
     required this.path,
     required this.names,
+    required this.vaultId,
   });
 
   final Item item;
 
-  /// app › platform › environment › title.
+  /// The vault it was found in, and will be read from.
+  final String vaultId;
+
+  /// vault (for a team vault) › app › platform › environment › title.
   final String path;
 
   /// Field names, attachment file names, and "Notes".
@@ -406,8 +410,8 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
 
     final query = text('query'), app = text('app'), type = text('type');
     final what = query == null ? 'the item list' : 'items matching "$query"';
-    final index = await _readMetadata(call, 'Listed', what);
-    final appIds = app == null
+    final unlocked = await _readMetadata(call, 'Listed', what);
+    Set<String>? appIdsIn(VaultIndex index) => app == null
         ? null
         : {
             for (final record in index.apps.values)
@@ -415,18 +419,25 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
                   record.name.toLowerCase() == app.toLowerCase())
                 record.id,
           };
-    final items = [
+    Iterable<Map<String, Object?>> itemsIn(VaultEntry vault) sync* {
+      final index = vault.index;
+      final appIds = appIdsIn(index);
       for (final item in index.filter(
         platform: text('platform'),
         environment: text('environment'),
         tag: text('tag'),
         query: query,
-      ))
+      )) {
         if ((appIds == null || appIds.contains(item.appId)) &&
-            (type == null || item.typeName == type))
-          agentItemMeta(item, index.apps[item.appId]),
-    ];
-    return {'items': items};
+            (type == null || item.typeName == type)) {
+          yield agentItemMeta(item, index.apps[item.appId], vault: vault.name);
+        }
+      }
+    }
+
+    return {
+      'items': [for (final vault in unlocked.vaults) ...itemsIn(vault)],
+    };
   }
 
   Future<Map<String, Object?>> _get(BridgeCall call) async {
@@ -434,27 +445,34 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
     if (id is! String) {
       throw const BridgeException(BridgeError.badRequest, 'id');
     }
-    final index = await _readMetadata(call, 'Read', 'an item');
-    final item = index.items[id];
-    if (item == null) throw BridgeException(BridgeError.notFound, id);
-    return {'item': agentItemMeta(item, index.apps[item.appId])};
+    final unlocked = await _readMetadata(call, 'Read', 'an item');
+    final vault = unlocked.entryWithItem(id);
+    if (vault == null) throw BridgeException(BridgeError.notFound, id);
+    final item = vault.index.items[id]!;
+    return {
+      'item': agentItemMeta(
+        item,
+        vault.index.apps[item.appId],
+        vault: vault.name,
+      ),
+    };
   }
 
-  /// The unlocked index, after asking when metadata needs approval.
-  Future<VaultIndex> _readMetadata(
+  /// The open vaults, after asking when metadata needs approval.
+  Future<Unlocked> _readMetadata(
     BridgeCall call,
     String action,
     String what,
   ) async {
-    var index = (await _whenUnlocked(call, 'to read $what')).index;
+    final unlocked = await _whenUnlocked(call, 'to read $what');
     final key = '${call.session.tokenHash}|*';
     if (ref.read(settingsProvider).agentMetadataWithoutAsking) {
       _log(call, action, what, 'Allowed without asking');
-      return index;
+      return unlocked;
     }
     if (_granted([key])) {
       _log(call, action, what, 'Allowed earlier');
-      return index;
+      return unlocked;
     }
     final prompt = MetadataPrompt(
       id: _nextPrompt++,
@@ -467,15 +485,14 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
       throw const BridgeException(BridgeError.denied);
     }
     if (decision == AgentDecision.allowForAWhile) _grant([key]);
-    index = (await _whenUnlocked(call, 'to read $what')).index;
-    return index;
+    return _whenUnlocked(call, 'to read $what');
   }
 
   Future<Map<String, Object?>> _requestSecret(BridgeCall call) async {
     final request = SecretRequest.fromJson(call.params);
     var unlocked = await _whenUnlocked(call, 'for a secret');
     // Checks everything named before asking: a typo never reaches the user.
-    final items = _resolve(unlocked.index, request);
+    final items = _resolve(unlocked, request);
     final action = switch (request.delivery.mode) {
       DeliveryMode.reveal => 'Revealed',
       DeliveryMode.file => 'Wrote file',
@@ -490,6 +507,7 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
       for (final i in items)
         [
           call.session.tokenHash,
+          i.vaultId,
           i.item.id,
           i.names.join('\u0000'),
           request.delivery.identity,
@@ -521,7 +539,12 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
     unlocked = session;
     final result = <SecretItem>[];
     for (final (i, wanted) in request.items.indexed) {
-      final item = unlocked.index.items[wanted.id] ?? items[i].item;
+      // The vault the sheet named, and no other.
+      final vault = unlocked.entry(items[i].vaultId);
+      if (vault == null) {
+        throw const BridgeException(BridgeError.denied, 'The vault closed');
+      }
+      final item = vault.index.items[wanted.id] ?? items[i].item;
       result.add(
         SecretItem(
           id: item.id,
@@ -538,7 +561,7 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
                   id: a.blobId,
                   filename: a.filename,
                   mime: a.mime,
-                  data: await unlocked.vault.readAttachment(a),
+                  data: await vault.vault.readAttachment(a),
                 ),
           ],
           notes: wanted.notes ? item.notes : null,
@@ -570,13 +593,14 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
 
   /// The items a request names, with what it asks of each. Throws
   /// `not_found` naming only the id or name that's missing.
-  List<SecretPromptItem> _resolve(VaultIndex index, SecretRequest request) => [
+  List<SecretPromptItem> _resolve(Unlocked unlocked, SecretRequest request) => [
     for (final wanted in request.items)
       () {
-        final item = index.items[wanted.id];
-        if (item == null) {
+        final vault = unlocked.entryWithItem(wanted.id);
+        if (vault == null) {
           throw BridgeException(BridgeError.notFound, wanted.id);
         }
+        final item = vault.index.items[wanted.id]!;
         for (final name in wanted.fields ?? const <String>[]) {
           if (!item.fields.containsKey(name)) {
             throw BridgeException(BridgeError.notFound, 'field $name');
@@ -593,7 +617,12 @@ class AgentBridgeNotifier extends Notifier<AgentBridgeState> {
         }
         return SecretPromptItem(
           item: item,
-          path: agentItemPath(item, index.apps[item.appId]),
+          vaultId: vault.id,
+          path: agentItemPath(
+            item,
+            vault.index.apps[item.appId],
+            vault: vault.name,
+          ),
           names: [
             if (wanted.wantsAllFields)
               ...item.fields.keys

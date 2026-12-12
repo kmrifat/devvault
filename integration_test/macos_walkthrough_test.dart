@@ -1574,7 +1574,7 @@ class _Walk {
 
   Future<void> _rotate() async {
     final before = session as Unlocked;
-    final oldVkId = before.vault.header.vkId;
+    final oldVkId = before.personal.header.vkId;
     final titles = before.index.all.map((i) => i.title).toSet();
     await tap(button('Rotate…'));
     expect(find.text('Rotate vault key'), findsOneWidget);
@@ -1604,7 +1604,7 @@ class _Walk {
       ),
     );
     final after = session as Unlocked;
-    expect(after.vault.header.vkId, isNot(oldVkId));
+    expect(after.personal.header.vkId, isNot(oldVkId));
     expect(after.index.all.map((i) => i.title).toSet(), titles);
 
     // Unlocking afterwards still works with the master password, and every
@@ -1614,7 +1614,7 @@ class _Walk {
     await settle();
     await unlock(password);
     final reopened = session as Unlocked;
-    expect(reopened.vault.header.vkId, after.vault.header.vkId);
+    expect(reopened.personal.header.vkId, after.personal.header.vkId);
     expect(reopened.index.all.map((i) => i.title).toSet(), titles);
     for (final it in reopened.index.all) {
       for (final a in it.attachments) {

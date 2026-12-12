@@ -124,6 +124,9 @@ inferred, and absent keys mean the vault has no value.
 }
 ```
 
+- `vault` (a string) is present only for an item in a team vault: that
+  vault's name. Without it the item is in the personal vault. `list`
+  returns the items of every open vault.
 - `app` is present only when the item points to an app that exists.
 - `value` is present only for fields that aren't secret.
 - `expires_at` and `expires_source` are either both present or both absent.
@@ -160,12 +163,13 @@ inferred, and absent keys mean the vault has no value.
    missing one fails with `not_found`, naming only the id or field name.
 2. It waits for unlock if the vault is locked, as in §4.
 3. It shows the approval sheet: client, reason, delivery and, per item,
-   the path (app › platform › environment › title) plus the requested
+   the path (team vault, if any › app › platform › environment › title)
+   plus the requested
    names. A `reveal` delivery carries a warning that the value will be
    sent to the AI model.
 4. It waits for *Allow once*, *Allow for 15 minutes* or *Deny*.
    - *Allow for 15 minutes* records a grant per item for exactly what the
-     sheet showed: (client, item id, the names asked for, the delivery,
+     sheet showed: (client, vault, item id, the names asked for, the delivery,
      meaning mode plus path, command, `cwd` and `env`). A later request
      skips the sheet only if every item matches a grant on all of these.
      Another field, another path or command, or revealing instead of

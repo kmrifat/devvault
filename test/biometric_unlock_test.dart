@@ -80,7 +80,7 @@ void main() {
 
     test('a key from before a rotation is refused and deleted', () async {
       await session().enableBiometricUnlock(reason: 'r');
-      final vault = (container.read(vaultSessionProvider) as Unlocked).vault;
+      final vault = (container.read(vaultSessionProvider) as Unlocked).personal;
       (await vault.rotateVaultKey(testPassword)).dispose();
       session().lock();
 

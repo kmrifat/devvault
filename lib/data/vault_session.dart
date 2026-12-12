@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vault_core/vault_core.dart';
 
@@ -40,18 +40,88 @@ final class Locked extends VaultSession {
   }
 }
 
-/// The vault is open: [index] is the decrypted contents.
-final class Unlocked extends VaultSession {
-  const Unlocked(this.vault, this.index);
+/// One open vault, with its decrypted contents.
+@immutable
+class VaultEntry {
+  const VaultEntry(this.vault, this.index, {this.name});
 
-  final Vault vault;
+  final OpenVault vault;
   final VaultIndex index;
+
+  /// A team vault's name; null for the personal vault.
+  final String? name;
+
+  String get id => vault.vaultId;
+  bool get isPersonal => vault is Vault;
 }
+
+/// The personal vault is open, and maybe team vaults with it. One of them
+/// is in front: [vault] and [index] are what the screens show and edit.
+final class Unlocked extends VaultSession {
+  Unlocked(Vault personal, VaultIndex index)
+    : this.of([VaultEntry(personal, index)], personal.vaultId);
+
+  Unlocked.of(List<VaultEntry> vaults, String frontId)
+    : vaults = List.unmodifiable(vaults),
+      front = vaults.firstWhere((v) => v.id == frontId);
+
+  /// Every open vault, the personal one first.
+  final List<VaultEntry> vaults;
+  final VaultEntry front;
+
+  OpenVault get vault => front.vault;
+  VaultIndex get index => front.index;
+
+  /// The personal vault: what the password, the recovery key, biometrics
+  /// and Settings are about, whatever is in front.
+  Vault get personal => vaults.first.vault as Vault;
+
+  VaultEntry? entry(String vaultId) =>
+      vaults.where((v) => v.id == vaultId).firstOrNull;
+
+  /// The vault that has the item [itemId]. The personal vault comes first:
+  /// an id in a team vault was chosen by somebody else.
+  VaultEntry? entryWithItem(String itemId) =>
+      vaults.where((v) => v.index.items.containsKey(itemId)).firstOrNull;
+}
+
+/// The vault in front can't be edited. The reason is meant for the user.
+class VaultReadOnly implements Exception {
+  const VaultReadOnly(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'VaultReadOnly: $reason';
+}
+
+/// Why [vault] can't be edited, or null when it can.
+String? editBlockOf(OpenVault vault) => switch (vault) {
+  TeamVault(canEdit: false) =>
+    'You’re a viewer in this vault. An owner can change that.',
+  _ => null,
+};
+
+/// [editBlockOf] for the open vault with this id.
+final editBlockProvider = Provider.family<String?, String>((ref, vaultId) {
+  final session = ref.watch(vaultSessionProvider);
+  final vault = session is Unlocked ? session.entry(vaultId)?.vault : null;
+  return vault == null ? null : editBlockOf(vault);
+});
+
+/// [editBlockProvider] for the vault in front.
+final frontEditBlockProvider = Provider<String?>((ref) {
+  final front = ref.watch(
+    vaultSessionProvider.select((s) => s is Unlocked ? s.front.id : null),
+  );
+  return front == null ? null : ref.watch(editBlockProvider(front));
+});
 
 /// Finds the vault on this device: the first folder under [vaultsDir],
 /// named after its vault id, that holds a `vault.json`. Working folders
-/// next to it (`.sync`, `.adopting`, `.erasing`) are skipped. One vault per
-/// device in v1.
+/// next to it (`.sync`, `.adopting`, `.erasing`) are skipped. One personal
+/// vault per device; team vaults live in their own folder, because released
+/// versions open whatever comes first here (ADR-0008).
 VaultStore? findVault(Directory vaultsDir) {
   if (!vaultsDir.existsSync()) return null;
   final folders =
@@ -186,7 +256,7 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   /// unlocked without the password. Returns false if the user cancelled the
   /// prompt (Android asks before storing). Throws [BiometricKeyUnavailable].
   Future<bool> enableBiometricUnlock({required String reason}) async {
-    final vault = _vault;
+    final vault = _personal;
     final bytes = vault.withVaultKeyBytes(Uint8List.fromList);
     try {
       return await _biometric.save(vault.vaultId, bytes, reason: reason);
@@ -197,7 +267,8 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   }
 
   /// Deletes the key kept behind biometrics.
-  Future<void> disableBiometricUnlock() => _forgetBiometricKey(_vault.vaultId);
+  Future<void> disableBiometricUnlock() =>
+      _forgetBiometricKey(_personal.vaultId);
 
   Future<void> _forgetBiometricKey(String vaultId) async {
     try {
@@ -213,7 +284,7 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   Future<KeyAdoption> adoptKey(
     Future<KeyAdoption> Function(Vault current) adopt,
   ) => exclusive(() async {
-    final current = _vault;
+    final current = _personal;
     final adoption = await adopt(current);
     await _forgetBiometricKey(current.vaultId);
     await _open(adoption.vault);
@@ -226,7 +297,7 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
     try {
       final key = await VaultKeys.unlockWithPassword(
         _crypto,
-        _vault.header,
+        _personal.header,
         password,
       );
       key.dispose();
@@ -239,29 +310,82 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   /// Sets a new master password. Writes `vault.json` only. A key kept
   /// behind biometrics is deleted (SPEC §9.1): the user turns it on again.
   Future<void> changePassword(String newPassword) => exclusive(() async {
-    final current = state;
-    if (current is! Unlocked) throw StateError('The vault is locked');
-    await current.vault.changePassword(newPassword);
-    await _forgetBiometricKey(current.vault.vaultId);
+    final vault = _personal;
+    await vault.changePassword(newPassword);
+    await _forgetBiometricKey(vault.vaultId);
   });
 
-  Future<void>? _writing;
+  final _writing = <String, Future<void>>{};
 
-  /// Runs [action] once no other write is running, so an edit and a sync
-  /// never touch the vault files at the same time. When nothing is running
+  /// Runs [action] once no other write to [vault] (the personal one unless
+  /// given) is running, so an edit and a sync never touch its files at the
+  /// same time. Vaults don't wait for each other. When nothing is running
   /// it starts at once, in the caller's zone.
-  Future<T> exclusive<T>(Future<T> Function() action) async {
-    for (var running = _writing; running != null; running = _writing) {
+  Future<T> exclusive<T>(
+    Future<T> Function() action, {
+    OpenVault? vault,
+  }) async {
+    final key = (vault ?? _personal).vaultId;
+    for (var running = _writing[key]; running != null;) {
       await running;
+      running = _writing[key];
     }
     final done = Completer<void>();
-    _writing = done.future;
+    _writing[key] = done.future;
     try {
       return await action();
     } finally {
-      _writing = null;
+      unawaited(_writing.remove(key));
       done.complete();
     }
+  }
+
+  /// Runs a user's change on the vault that is in front now, whatever is in
+  /// front when it gets its turn, and refreshes that vault's index. Throws
+  /// [VaultReadOnly] before anything is written when it can't be edited.
+  Future<T> _change<T>(
+    Future<T> Function(OpenVault vault, VaultIndex index) action,
+  ) async {
+    final entry = _unlocked.front;
+    if (editBlockOf(entry.vault) case final reason?) {
+      throw VaultReadOnly(reason);
+    }
+    return exclusive(() async {
+      final index = _unlocked.entry(entry.id)?.index;
+      if (index == null) throw StateError('The vault was closed');
+      final result = await action(entry.vault, index);
+      await reload(entry.vault);
+      return result;
+    }, vault: entry.vault);
+  }
+
+  /// Opens a team vault next to the personal one.
+  Future<void> attach(TeamVault vault) => _open(vault);
+
+  /// Closes a team vault: it was removed from this device.
+  void detach(String vaultId) {
+    final current = state;
+    if (current is! Unlocked) return;
+    final entry = current.entry(vaultId);
+    if (entry == null || entry.isPersonal) return;
+    entry.vault.lock();
+    final rest = [
+      for (final v in current.vaults)
+        if (v.id != vaultId) v,
+    ];
+    state = Unlocked.of(
+      rest,
+      current.front.id == vaultId ? rest.first.id : current.front.id,
+    );
+  }
+
+  /// Puts the open vault [vaultId] in front.
+  void show(String vaultId) {
+    final current = state;
+    if (current is! Unlocked || current.entry(vaultId) == null) return;
+    if (current.front.id == vaultId) return;
+    ref.read(clipboardGuardProvider).clearNow();
+    state = Unlocked.of(current.vaults, vaultId);
   }
 
   /// Rotates the vault key (SPEC §9): every item, app, organization,
@@ -270,81 +394,72 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   /// dispose. Needs the master password. Other synced devices pause until
   /// they adopt the new key.
   Future<RecoveryKey> rotateVaultKey(String password) => exclusive(() async {
-    final current = state;
-    if (current is! Unlocked) throw StateError('The vault is locked');
-    final recoveryKey = await current.vault.rotateVaultKey(password);
+    final vault = _personal;
+    final recoveryKey = await vault.rotateVaultKey(password);
     // The stored key is the old one now (SPEC §9.1).
-    await _forgetBiometricKey(current.vault.vaultId);
-    await _open(current.vault);
+    await _forgetBiometricKey(vault.vaultId);
+    await _open(vault);
     return recoveryKey;
   });
 
   /// The new recovery key of a rotation that was interrupted and finished
   /// by this unlock, handed over once (null almost always).
   RecoveryKey? takePendingRecoveryKey() => switch (state) {
-    Unlocked(:final vault) => vault.takePendingRecoveryKey(),
+    Unlocked(:final personal) => personal.takePendingRecoveryKey(),
     _ => null,
   };
 
   /// Issues a new recovery key; the old one stops working. Writes
   /// `vault.json` only. The caller shows the key once and disposes it.
   Future<RecoveryKey> replaceRecoveryKey() => exclusive(() async {
-    final current = state;
-    if (current is! Unlocked) throw StateError('The vault is locked');
-    return current.vault.replaceRecoveryKey();
+    return _personal.replaceRecoveryKey();
   });
 
-  Vault get _vault => switch (state) {
-    Unlocked(:final vault) => vault,
+  Unlocked get _unlocked => switch (state) {
+    final Unlocked unlocked => unlocked,
     _ => throw StateError('The vault is locked'),
   };
 
-  VaultIndex get _index => switch (state) {
-    Unlocked(:final index) => index,
-    _ => throw StateError('The vault is locked'),
-  };
+  Vault get _personal => _unlocked.personal;
+  OpenVault get _vault => _unlocked.vault;
 
   /// A new, unsaved item of [type] (fresh id, this device).
   Item newItem(ItemType type, String title) =>
       _vault.newItem(type: type, title: title);
 
   /// Saves [item] and refreshes the index. Returns it as stored.
-  Future<Item> saveItem(Item item) => exclusive(() async {
-    final saved = await _vault.putItem(item);
-    await reload();
+  Future<Item> saveItem(Item item) => _change((vault, index) async {
+    final saved = await vault.putItem(item);
     return saved;
   });
 
   /// Deletes the item [id] (a tombstone, so other devices delete it too)
   /// and refreshes the index.
-  Future<void> deleteItem(String id) => exclusive(() async {
-    await _vault.delete(id, TombstoneKind.item);
-    await reload();
+  Future<void> deleteItem(String id) => _change((vault, index) async {
+    await vault.delete(id, TombstoneKind.item);
   });
 
   /// A new, unsaved app (fresh id, this device).
   AppRecord newApp(String name) => _vault.newApp(name: name);
 
   /// Saves [app] and refreshes the index. Returns it as stored.
-  Future<AppRecord> saveApp(AppRecord app) => exclusive(() async {
-    final saved = await _vault.putApp(app);
-    await reload();
+  Future<AppRecord> saveApp(AppRecord app) => _change((vault, index) async {
+    final saved = await vault.putApp(app);
     return saved;
   });
 
   /// Saves every app in [apps] (an organization renamed across its apps)
   /// and refreshes the index once.
-  Future<void> saveApps(Iterable<AppRecord> apps) => exclusive(() async {
-    for (final app in apps) {
-      await _vault.putApp(app);
-    }
-    await reload();
-  });
+  Future<void> saveApps(Iterable<AppRecord> apps) =>
+      _change((vault, index) async {
+        for (final app in apps) {
+          await vault.putApp(app);
+        }
+      });
 
   /// Deletes the app [id]. Its items stay, grouped under "No app".
-  Future<void> deleteApp(String id) => exclusive(() async {
-    await _vault.delete(id, TombstoneKind.app);
-    await reload();
+  Future<void> deleteApp(String id) => _change((vault, index) async {
+    await vault.delete(id, TombstoneKind.app);
   });
 
   /// A new, unsaved organization (fresh id, this device).
@@ -353,9 +468,8 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
 
   /// Saves [org] and refreshes the index. Returns it as stored.
   Future<OrganizationRecord> saveOrganization(OrganizationRecord org) =>
-      exclusive(() async {
-        final saved = await _vault.putOrganization(org);
-        await reload();
+      _change((vault, index) async {
+        final saved = await vault.putOrganization(org);
         return saved;
       });
 
@@ -365,28 +479,27 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   /// they were shown as part of this one. Throws [StateError] before
   /// writing anything when a record has a newer schema.
   Future<void> setOrganizationNotes(String name, String notes) =>
-      exclusive(() async {
-        final records = _recordsOf(_index, name);
+      _change((vault, index) async {
+        final records = _recordsOf(index, name);
         if (records.any((org) => org.isReadOnly)) {
           throw StateError('An organization record is read-only');
         }
         if (records.isEmpty) {
           if (notes.trim().isEmpty) return;
-          await _vault.putOrganization(
-            _vault.newOrganization(name: name, notes: notes),
+          await vault.putOrganization(
+            vault.newOrganization(name: name, notes: notes),
           );
         } else {
           final [first, ...others] = records;
           if (first.notes != notes.trim()) {
-            await _vault.putOrganization(first.copyWith(notes: notes));
+            await vault.putOrganization(first.copyWith(notes: notes));
           }
           for (final other in others) {
             if (other.notes != null) {
-              await _vault.putOrganization(other.copyWith(notes: ''));
+              await vault.putOrganization(other.copyWith(notes: ''));
             }
           }
         }
-        await reload();
       });
 
   /// Renames the organization [from] to [to] (SPEC §6.7): every record
@@ -394,8 +507,7 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
   /// names it. Throws [StateError] before writing anything when a record
   /// has a newer schema and can't be rewritten.
   Future<void> renameOrganization(String from, String to) =>
-      exclusive(() async {
-        final index = _index;
+      _change((vault, index) async {
         final records = [
           for (final org in index.organizationRecords.values)
             if (org.name == from) org,
@@ -404,42 +516,42 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
           throw StateError('An organization record is read-only');
         }
         if (records.isEmpty) {
-          await _vault.putOrganization(_vault.newOrganization(name: to));
+          await vault.putOrganization(vault.newOrganization(name: to));
         }
         for (final org in records) {
-          await _vault.putOrganization(org.copyWith(name: to));
+          await vault.putOrganization(org.copyWith(name: to));
         }
         for (final app in index.apps.values) {
           if (app.organization == from) {
-            await _vault.putApp(app.copyWith(organization: to));
+            await vault.putApp(app.copyWith(organization: to));
           }
         }
-        await reload();
       });
 
   /// Deletes the organization [name] (SPEC §6.7): tombstones every record
   /// with that name and clears it on every app that names it. The apps
   /// and their items stay.
-  Future<void> deleteOrganization(String name) => exclusive(() async {
-    final index = _index;
+  Future<void> deleteOrganization(String name) => _change((vault, index) async {
     for (final org in index.organizationRecords.values) {
       if (org.name == name) {
-        await _vault.delete(org.id, TombstoneKind.organization);
+        await vault.delete(org.id, TombstoneKind.organization);
       }
     }
     for (final app in index.apps.values) {
       if (app.organization == name) {
-        await _vault.putApp(app.copyWith(organization: ''));
+        await vault.putApp(app.copyWith(organization: ''));
       }
     }
-    await reload();
   });
 
-  /// Re-reads the vault after a write, so the index matches the disk.
-  Future<void> reload() async {
+  /// Re-reads [vault] (the personal one unless given) after a write, so the
+  /// index matches the disk.
+  Future<void> reload([OpenVault? vault]) async {
     final current = state;
     if (current is! Unlocked) return;
-    await _open(current.vault);
+    final target = vault ?? current.personal;
+    if (current.entry(target.vaultId) == null) return;
+    await _open(target);
   }
 
   /// Wipes the vault key, drops every decrypted record and takes any copied
@@ -448,8 +560,10 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
     final current = state;
     if (current is! Unlocked) return;
     ref.read(clipboardGuardProvider).clearNow();
-    current.vault.lock();
-    state = Locked(current.vault.store, current.vault.header);
+    for (final entry in current.vaults) {
+      entry.vault.lock();
+    }
+    state = Locked(current.personal.store, current.personal.header);
   }
 
   /// Deletes the locked vault from this device, for when neither the
@@ -494,9 +608,25 @@ class VaultSessionNotifier extends Notifier<VaultSession> {
     _ => throw StateError('No locked vault to open'),
   };
 
-  Future<void> _open(Vault vault) async {
-    final contents = await vault.loadAll();
-    state = Unlocked(vault, VaultIndex(contents));
+  /// Reads [vault] and puts it in the session: the personal vault opens it,
+  /// a team vault joins it. What is in front stays there.
+  Future<void> _open(OpenVault vault) async {
+    final index = VaultIndex(await vault.loadAll());
+    final entry = VaultEntry(
+      vault,
+      index,
+      name: vault is TeamVault ? vault.names?.vault : null,
+    );
+    final current = state;
+    if (current is! Unlocked) {
+      if (vault is! Vault) throw StateError('The vault is locked');
+      state = Unlocked.of([entry], vault.vaultId);
+      return;
+    }
+    state = Unlocked.of([
+      for (final v in current.vaults) v.id == entry.id ? entry : v,
+      if (current.entry(entry.id) == null) entry,
+    ], current.front.id);
   }
 }
 
@@ -577,7 +707,7 @@ class VaultFacts {
 /// The open vault's facts; null while it's locked.
 final vaultFactsProvider = Provider<VaultFacts?>(
   (ref) => switch (ref.watch(vaultSessionProvider)) {
-    Unlocked(:final vault) => VaultFacts.of(vault),
+    Unlocked(:final personal) => VaultFacts.of(personal),
     _ => null,
   },
 );
@@ -685,7 +815,7 @@ final biometricUnlockProvider = FutureProvider<BiometricUnlock>((ref) async {
     vaultSessionProvider.select(
       (s) => switch (s) {
         Locked(:final header) => header?.vaultId,
-        Unlocked(:final vault) => vault.vaultId,
+        Unlocked(:final personal) => personal.vaultId,
         NoVault() => null,
       },
     ),

@@ -3,8 +3,13 @@ import 'package:vault_core/vault_core.dart';
 /// An item's metadata as the agent bridge sends it (PROTOCOL.md §4,
 /// ItemMeta): exactly what the vault stores, with nothing defaulted or
 /// inferred. Secret field values and notes are never part of it.
-Map<String, Object?> agentItemMeta(Item item, AppRecord? app) => {
+Map<String, Object?> agentItemMeta(
+  Item item,
+  AppRecord? app, {
+  String? vault,
+}) => {
   'id': item.id,
+  'vault': ?vault,
   'title': item.title,
   'type': item.typeName,
   if (app != null) 'app': {'id': app.id, 'name': app.name},
@@ -34,5 +39,10 @@ Map<String, Object?> agentItemMeta(Item item, AppRecord? app) => {
 
 /// Where an item sits, for the approval sheet: app › platform ›
 /// environment › title, leaving out what the item doesn't have.
-String agentItemPath(Item item, AppRecord? app) =>
-    [?app?.name, ?item.platform, ?item.environment, item.title].join(' › ');
+String agentItemPath(Item item, AppRecord? app, {String? vault}) => [
+  ?vault,
+  ?app?.name,
+  ?item.platform,
+  ?item.environment,
+  item.title,
+].join(' › ');

@@ -60,7 +60,7 @@ void main() {
     final oldRecovery = lastTestRecoveryKey!;
     final before =
         (appContainer(tester).read(vaultSessionProvider) as Unlocked);
-    final oldVkId = before.vault.header.vkId;
+    final oldVkId = before.personal.header.vkId;
     final titles = before.index.all.map((i) => i.title).toList();
     final files = before.index.all
         .expand((i) => i.attachments)
@@ -82,7 +82,7 @@ void main() {
     expect(
       (appContainer(
         tester,
-      ).read(vaultSessionProvider) as Unlocked).vault.header.vkId,
+      ).read(vaultSessionProvider) as Unlocked).personal.header.vkId,
       oldVkId,
     );
 
@@ -110,7 +110,7 @@ void main() {
 
     // Same items and files, under a new key.
     final after = appContainer(tester).read(vaultSessionProvider) as Unlocked;
-    expect(after.vault.header.vkId, isNot(oldVkId));
+    expect(after.personal.header.vkId, isNot(oldVkId));
     expect(after.index.all.map((i) => i.title).toList(), titles);
     expect(
       after.index.all

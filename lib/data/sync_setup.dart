@@ -156,13 +156,13 @@ class SyncSetupNotifier extends Notifier<SyncSetup?> {
   SyncSetup? build() {
     ref.listen(vaultSessionProvider, (previous, next) {
       if (next is Unlocked && previous is! Unlocked) {
-        _load(next.vault);
+        _load(next.personal);
       } else if (next is! Unlocked) {
         state = null;
       }
     });
     final session = ref.read(vaultSessionProvider);
-    if (session is Unlocked) _load(session.vault);
+    if (session is Unlocked) _load(session.personal);
     return null;
   }
 
@@ -195,7 +195,7 @@ class SyncSetupNotifier extends Notifier<SyncSetup?> {
   }
 
   Vault get _vault => switch (ref.read(vaultSessionProvider)) {
-    Unlocked(:final vault) => vault,
+    Unlocked(:final personal) => personal,
     _ => throw StateError('The vault is locked'),
   };
 
