@@ -27,10 +27,8 @@ class TeamVaultHeader {
     required this.vaultId,
     required List<SignedMemberList> lists,
     required Map<String, Uint8List> wrappedVk,
-    Map<String, Object?> unknownFields = const {},
   }) : lists = List.unmodifiable(lists),
-       wrappedVk = Map.unmodifiable(wrappedVk),
-       unknownFields = Map.unmodifiable(unknownFields) {
+       wrappedVk = Map.unmodifiable(wrappedVk) {
     if (!isCanonicalUuid(vaultId)) {
       throw const VaultFormatException('vault_id is not a lowercase UUID');
     }
@@ -51,8 +49,9 @@ class TeamVaultHeader {
     if (r.value('format') != VaultHeader.format) {
       throw const VaultFormatException('not a DevVault vault');
     }
-    if (r.value('format_version') != formatVersion) {
-      throw UnsupportedFormatVersion(r.value('format_version'));
+    final version = r.value('format_version');
+    if (version is! int || version != formatVersion) {
+      throw UnsupportedFormatVersion(version);
     }
     if (r.value('vault_type') != team) {
       throw const VaultFormatException('not a team vault');
@@ -66,14 +65,6 @@ class TeamVaultHeader {
         for (final MapEntry(:key, :value) in r.map('wrapped_vk').entries)
           key: TeamFormat.decodeBase64(value, 'wrapped_vk'),
       },
-      unknownFields: r.unknown(const {
-        'format',
-        'format_version',
-        'vault_type',
-        'vault_id',
-        'member_lists',
-        'wrapped_vk',
-      }),
     );
   }
 
@@ -92,12 +83,11 @@ class TeamVaultHeader {
   /// Member id to the vault key sealed for them. Not signed: the `vk_id` in
   /// the signed list says which key is right (SPEC §11.7).
   final Map<String, Uint8List> wrappedVk;
-  final Map<String, Object?> unknownFields;
 
   MemberList get current => lists.last.list;
 
-  /// This file's own pin: for the device's local copy, which holds what it
-  /// accepted last. Never take the pin from a file that came from storage.
+  /// The pin that accepting this file gives: for a file that has passed
+  /// [verify], or that this device made. Never for one just read from storage.
   MemberListPin get pin => MemberListPin.of(lists.last);
 
   /// Checks the member lists against this device's [pin] and that the file
@@ -130,8 +120,9 @@ class TeamVaultHeader {
     );
   }
 
+  /// Top-level fields this version doesn't know are not kept: nobody signed
+  /// them, so anybody with the bucket can have put them there.
   Map<String, Object?> toJson() => {
-    ...unknownFields,
     'format': VaultHeader.format,
     'format_version': formatVersion,
     'vault_type': team,
@@ -334,6 +325,7 @@ abstract final class TeamMembership {
       signedBy: me.id,
       signedAt: now,
       members: members,
+      previous: retainedMemberLists(header.lists).last.hash,
       names: MemberNames(
         vault: newVaultName,
         members: {
@@ -346,12 +338,15 @@ abstract final class TeamMembership {
       ).seal(crypto, header.vaultId, key),
       unknownFields: current.unknownFields,
     );
-    return TeamVaultHeader(
+    final updated = TeamVaultHeader(
       vaultId: header.vaultId,
       lists: appendMemberList(header.lists, SignedMemberList.sign(owner, list)),
       wrappedVk: _wraps(crypto, header.vaultId, members, key),
-      unknownFields: header.unknownFields,
     );
+    if (updated.toJsonString().length > TeamVaultHeader.maxLength) {
+      throw const VaultFormatException('vault.json would be too large');
+    }
+    return updated;
   }
 
   static Map<String, Uint8List> _wraps(

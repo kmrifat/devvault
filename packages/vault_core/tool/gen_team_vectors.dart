@@ -101,7 +101,12 @@ Map<String, Object?> _memberLists(
   const names = ['Ana', 'Ben Çelik', 'Eve'];
   final ids = [for (final _ in people) VaultKeys.uuidV4(crypto)];
 
-  SignedMemberList list(int version, Map<int, String> roles, {int by = 0}) {
+  SignedMemberList list(
+    int version,
+    Map<int, String> roles, {
+    int by = 0,
+    SignedMemberList? after,
+  }) {
     final at = DateTime.utc(2026, 12, 12, 9, version);
     return SignedMemberList.sign(
       people[by],
@@ -111,6 +116,7 @@ Map<String, Object?> _memberLists(
         vkId: VaultKeys.vkId(crypto, vk),
         signedBy: ids[by],
         signedAt: at,
+        previous: after?.hash,
         members: [
           for (final MapEntry(key: i, value: role) in roles.entries)
             TeamMember(
@@ -130,13 +136,25 @@ Map<String, Object?> _memberLists(
 
   final one = list(1, {0: 'owner', 1: 'editor'});
   final otherOne = list(1, {0: 'owner', 1: 'viewer'});
-  final two = list(2, {0: 'owner', 1: 'owner'});
-  final three = list(3, {1: 'owner'}, by: 1); // Ben removes Ana
-  final byEve = list(2, {0: 'owner', 2: 'owner'}, by: 2);
-  final byEditor = list(2, {0: 'owner', 1: 'owner'}, by: 1);
-  final byRemoved = list(4, {0: 'owner', 1: 'owner'});
+  final two = list(2, {0: 'owner', 1: 'owner'}, after: one);
+  final three = list(3, {1: 'owner'}, by: 1, after: two); // Ben removes Ana
+  final byEve = list(2, {0: 'owner', 2: 'owner'}, by: 2, after: one);
+  final byEditor = list(2, {0: 'owner', 1: 'owner'}, by: 1, after: one);
+  final byRemoved = list(4, {0: 'owner', 1: 'owner'}, after: three);
   final pinOne = MemberListPin.of(one);
   final pinThree = MemberListPin.of(three);
+
+  /// [entry] with other bytes or another signature.
+  Map<String, Object?> altered(
+    SignedMemberList entry, {
+    List<int>? bytes,
+    List<int>? signature,
+  }) => {
+    'list': base64.encode(bytes ?? entry.bytes),
+    'signature': base64.encode(signature ?? entry.signature),
+  };
+  List<int> replaced(String from, String to) =>
+      utf8.encode(utf8.decode(one.bytes).replaceFirst(from, to));
 
   final cases = <(String, MemberListPin, List<SignedMemberList>)>[
     ('The pinned list itself.', pinOne, [one]),
@@ -153,6 +171,37 @@ Map<String, Object?> _memberLists(
     ('Older than the pin.', pinThree, [one, two]),
     ('Another list under the pinned version.', pinOne, [otherOne]),
   ];
+  // Files no client writes: each is one change away from a good one.
+  final files = <(String, MemberListPin, List<Map<String, Object?>>)>[
+    for (final (about, pin, lists) in cases)
+      (about, pin, [for (final l in lists) l.toJson()]),
+    (
+      'A list older than the pin was changed.',
+      pinThree,
+      [
+        altered(one, bytes: replaced('"editor"', '"owner"')),
+        two.toJson(),
+        three.toJson(),
+      ],
+    ),
+    (
+      'The signature of a list older than the pin was damaged.',
+      pinThree,
+      [one.toJson(), altered(two, signature: one.signature), three.toJson()],
+    ),
+    ('Version 1 is missing.', pinThree, [two.toJson(), three.toJson()]),
+    ('Versions out of order.', pinOne, [two.toJson(), one.toJson()]),
+    ('No lists.', pinOne, []),
+    for (final (about, bytes) in [
+      ('A byte order mark.', [0xEF, 0xBB, 0xBF, ...one.bytes]),
+      ('A version with a fraction.', replaced('"version":1', '"version":1.0')),
+      ('A member id that is not a UUID.', replaced(ids[1], 'ben')),
+      ('A vk_id in capitals.', replaced(one.list.vkId, 'F' * 64)),
+      ('No date.', replaced('"signed_at"', '"signed_on"')),
+      ('No owner.', replaced('"owner"', '"editor"')),
+    ])
+      (about, pinOne, [altered(one, bytes: bytes)]),
+  ];
   final invitation = Invitation.create(vaultId, MemberListPin.of(two));
   return {
     'member_list': {
@@ -167,17 +216,25 @@ Map<String, Object?> _memberLists(
       'invitation_fingerprint': invitation.fingerprint,
     },
     'member_list_chains': [
-      for (final (about, pin, lists) in cases)
+      for (final (about, pin, lists) in files)
         {
           'about': about,
           'vault_id': vaultId,
           'pin': pin.toJson(),
-          'member_lists': [for (final l in lists) l.toJson()],
+          'member_lists': lists,
           'result': () {
             try {
-              return '${verifyMemberLists(crypto, vaultId: vaultId, lists: lists, pin: pin).version}';
+              final current = verifyMemberLists(
+                crypto,
+                vaultId: vaultId,
+                lists: [for (final l in lists) SignedMemberList.fromJson(l)],
+                pin: pin,
+              );
+              return '${current.version}';
             } on MemberListRejected catch (e) {
               return e.problem.name;
+            } on VaultFormatException {
+              return 'malformed';
             }
           }(),
         },

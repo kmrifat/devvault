@@ -29,6 +29,13 @@ abstract final class TeamFormat {
   /// Decodes [bytes] as a JSON object, or throws [VaultFormatException]
   /// naming [what].
   static Map<String, Object?> decodeJson(List<int> bytes, String what) {
+    // utf8.decode would skip a byte order mark; other readers refuse it.
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xEF &&
+        bytes[1] == 0xBB &&
+        bytes[2] == 0xBF) {
+      throw VaultFormatException('$what is not UTF-8 JSON');
+    }
     final Object? decoded;
     try {
       decoded = jsonDecode(utf8.decode(bytes));
@@ -45,6 +52,10 @@ abstract final class TeamFormat {
   static Uint8List decodeBase64(Object? value, String what, {int? length}) {
     if (value is! String) {
       throw VaultFormatException('$what must be a string');
+    }
+    // base64.decode also takes the URL alphabet.
+    if (!_standardBase64.hasMatch(value)) {
+      throw VaultFormatException('$what is not base64');
     }
     final Uint8List bytes;
     try {
@@ -84,6 +95,7 @@ abstract final class TeamFormat {
     }
   }
 
+  static final RegExp _standardBase64 = RegExp(r'^[A-Za-z0-9+/]*={0,2}$');
   static final RegExp _base64Url = RegExp(r'^[A-Za-z0-9_-]+$');
 
   /// The 100-bit fingerprint people compare (SPEC §11.4): five groups of

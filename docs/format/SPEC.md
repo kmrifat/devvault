@@ -723,7 +723,8 @@ It **does not protect against**:
 - a dishonest owner;
 - what a removed member already copied;
 - a removed **owner** signing a list for a device that hasn't yet seen the
-  removal, if they can still write to the bucket;
+  removal, or a **demoted** one for a device that hasn't seen that, if they can
+  still write to the bucket;
 - the storage serving an old state for ever. A device can't know that
   something newer exists.
 
@@ -752,8 +753,9 @@ single byte `0x0A`.
 compact with sorted keys, like records (§6). Readers MUST NOT depend on that:
 wherever JSON is signed or hashed, it is **the bytes as carried**, and a
 reader MUST NOT re-encode it to check it. If a name appears twice in an
-object, the last one counts. Base64 is standard, with padding; `base64url`
-is without.
+object, the last one counts. Base64 is standard, with padding, and readers
+MUST refuse the other alphabet; `base64url` is without padding. Integers are
+written without a fraction or an exponent, and readers MUST refuse either.
 
 ### 11.3 Identity
 
@@ -898,12 +900,14 @@ limited to the vault's prefix, is better than sharing one (ADR-0008 §6).
 | `format_version` | MUST be `2`. Clients that know only version 1 refuse it. It is the version of this file. Envelopes keep their own version byte, `1`, also in their AAD (§5). |
 | `vault_type` | MUST be `"team"`. Readers MUST refuse any other value, and MUST refuse a version 1 header whose type isn't `"personal"`. |
 | `vault_id` | As in §3. MUST equal the id of the vault being opened and the `vault_id` in every list. |
-| `member_lists` | 1 to 1024 signed lists, `version` strictly ascending. The last is the **current** list. Earlier ones are there only for §11.8. |
+| `member_lists` | 1 to 1024 signed lists, `version` strictly ascending, starting with version 1. The last is the **current** list. Earlier ones are there only for §11.8. |
 | `wrapped_vk` | The VK for each member of the current list (§11.7). Not signed: §11.7 says why that is safe. |
 
 There is no `kdf`, no password wrap and no recovery wrap. Readers MUST refuse
-a file over 16 MiB before parsing it. Writers MUST preserve top-level fields
-they don't understand.
+a file over 16 MiB before parsing it, and writers MUST check that before they
+sign or write one. Top-level fields aren't signed, so anybody with the bucket
+can add some: readers ignore those they don't know, and writers MUST **not**
+carry them over. Later versions of this format put new fields in the list.
 
 A device that has a vault as personal MUST refuse a team `vault.json` for
 that id, and the other way round.
@@ -920,6 +924,7 @@ that id, and the other way round.
       "sign_public": "<base64, 32 bytes>" }
   ],
   "names": "<base64 envelope>",
+  "previous": null,
   "schema": 1,
   "signed_at": "2026-12-12T09:00:00Z",
   "signed_by": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
@@ -939,6 +944,7 @@ list_hash = hex(SHA-256(list bytes))
 | `schema` | `1`. Readers MUST refuse a higher one: they can't tell what it asks of them. |
 | `vault_id` | The vault. Stops a list from being used in another vault. |
 | `version` | Integer, 1 ≤ version < 2^53. The first list is 1 and each new list is the current one plus 1. |
+| `previous` | `list_hash` of the entry before this one in `member_lists` as this list was written, `null` in version 1. So the current signature vouches for the whole history. |
 | `vk_id` | Fingerprint (§4.4) of the VK this list goes with. |
 | `signed_by` | Id of the signing member. MUST be the owner, in the list before, whose key verifies the signature. In version 1, an owner in the list itself. |
 | `signed_at` | When, by the signer's clock. Shown, never used to decide anything. |
@@ -1009,26 +1015,30 @@ has accepted: `version`, `list_hash`, and `owners`, the `sign_public` of
 every owner in it. The first pin comes from creating the vault, or from an
 invitation (§11.5).
 
-On every read of a team `vault.json`, before using any of it:
+On every read of a team `vault.json`, before using any of it, two checks.
+
+**1. Against the pin:**
 
 ```
 trusted = pin.owners
-last    = pin.version
 for each entry in member_lists, ascending by version:
     if version < pin.version:   skip it
     if version == pin.version:  list_hash MUST equal pin.list_hash, else FORKED
-    if version > last:          the signature MUST verify under a key in trusted,
-                                and signed_by MUST be the member with that key,
+    if version > pin.version:   the signature MUST verify under a key in trusted,
                                 else UNTRUSTED
-                                trusted = owners of this list;  last = version
+    trusted = owners of this list
 the current list's version MUST be >= pin.version, else ROLLED BACK
 ```
 
-Lists older than the pin are parsed (a malformed one still makes the file
-unreadable) but their signatures aren't checked: they can no longer grant
-anything. `signed_by` is checked against the previous trusted list where the
-reader has it (always, except for the first list after the pin, where only
-the keys are known).
+**2. The whole history, from version 1:** each entry's `previous` MUST be the
+`list_hash` of the entry before it (`null` for the first), and its signature
+MUST verify under the key of the member `signed_by`, who MUST be an owner in
+the entry before it (for the first, in itself). Anything else is UNTRUSTED.
+
+Check 1 decides who is trusted. Check 2 is for the others: whoever writes the
+next version publishes this history again, and without it somebody with the
+bucket could alter an entry that this device no longer needs but an offline
+one still does.
 
 On success the pin becomes the current list's. On failure the client MUST
 NOT change its pin, open a wrap, read or write records in the bucket, or
@@ -1043,8 +1053,11 @@ tells the user:
 | FORKED | The storage holds a different member list under the same version. |
 
 It can't tell an attack from a mistake (such as a bucket restored from a
-backup), and SHOULD say so. FORKED and ROLLED BACK clear on their own when a
-higher version arrives that the pinned owners' chain vouches for.
+backup), and SHOULD say so. ROLLED BACK clears when a version arrives that
+isn't older than the pin. FORKED clears when a higher version arrives that
+the pinned owners vouch for, unless the differing list is one that is kept
+(below). Then the way out is a new invitation, compared as in §11.5, which
+replaces the pin.
 
 **Which lists to keep.** A writer adding version N+1 after the current list C
 keeps every earlier entry, and keeps C too if C is version 1 or if the set of
@@ -1053,9 +1066,13 @@ C is dropped. So `member_lists` holds version 1, the first list of every new
 set of owners, and the current list, and the walk above works from any pin:
 dropped lists had the same owners as the entry before them.
 
-**Where the pin lives.** The device's own copy of `vault.json` holds the list
-it accepted last, so its pin is read from there and nothing more needs
-storing. The person's other devices need a first pin too. For them the
+**Where the pin lives.** On the device, at `<vault_id>.pin.json`: next to the
+`<vault_id>/` folder like the journal (§9), and never uploaded. It is not the
+same thing as the local `vault.json`. The pin moves as soon as a list is
+verified. The local `vault.json`, with the wrap that opens the local records,
+MUST stay until the new VK has been opened and the local copy moved to it
+(§11.10); a removed member's stays for good. The person's other devices need
+a first pin too. For them the
 personal vault has an item of type `team_vault`, under the same rules as
 `team_identity` (§11.3), with the invitation payload's fields at top level:
 
@@ -1108,7 +1125,8 @@ VK, until the user deletes it.
 §9's rotation, without a password and without a recovery key. An owner
 rotates to remove a member, or on suspicion that the VK leaked.
 
-1. **Sync**, so that no edits are waiting.
+1. **Sync**, so that no edits are waiting and the local `vault.json` is the
+   one that is pinned.
 2. **Prepare.** A new random VK and the whole new `vault.json`: the new list
    with the new `vk_id`, signed, `names` sealed under the new VK, and a wrap
    for each member who stays.
@@ -1139,8 +1157,12 @@ A crash before step 3 changes nothing. After it, the journal holds
 everything needed to go on, without the owner's identity. A journal that
 the current VK can't open belongs to a rotation that already finished
 locally, and is deleted. A journal that opens, but whose `vault.json` doesn't
-verify against the device's pin or doesn't match the new VK, is refused
-and kept.
+follow the local one or doesn't match the new VK:
+- with `state` `0x00` it was overtaken, for example by another owner's
+  change. Nothing has been re-encrypted, so it is deleted. If it did reach
+  the bucket after all, the new VK is there, sealed to this owner too.
+- with `state` `0x01` it is refused and **kept**: it may hold the only key to
+  some of the local objects.
 
 **The bucket while a rotation is being pushed** holds objects under both VKs:
 
@@ -1153,7 +1175,8 @@ and kept.
   that changed since its last pull, still sealed under the old VK, was
   written by someone who had not seen the rotation. It opens it with the old
   VK, merges it (ADR-0004) and pushes it under the new one. After that one
-  pass the old VK is destroyed.
+  pass the old VK is destroyed. A removed member whose bucket key still works
+  could write in that moment too, so it is better to revoke the key first.
 
 **Adopting it** (every other member): verify the new list (§11.8), open the
 wrap, and carry unsynced edits over as §4.4 describes. No password and no
@@ -1192,8 +1215,8 @@ Test vectors are in `docs/format/vectors/team.json`:
 - `member_list`: one signed list with its hash, names and invitation (steps 3
   and 6).
 - `member_list_chains`: what a reader with a given pin makes of a given
-  `member_lists`: the current version, `untrusted`, `rolledBack` or `forked`
-  (step 4).
+  `member_lists`: the current version, `untrusted`, `rolledBack`, `forked`
+  or `malformed` (step 4).
 - `vault_json`: a vault its creator made, and the same vault with a second
   member, as the exact text of `vault.json` (steps 1, 4 and 5).
 

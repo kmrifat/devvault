@@ -4,6 +4,14 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:vault_core/vault_core.dart';
 
+extension on IdentityKeys {
+  /// [payload] behind a valid join request signature.
+  List<int> signedWith(List<int> payload) => [
+    ...sign('devvault/team/v1/join-request\n', payload),
+    ...payload,
+  ];
+}
+
 void main() {
   late VaultCrypto crypto;
   setUpAll(() async => crypto = await VaultCrypto.init());
@@ -45,6 +53,7 @@ void main() {
         <String, Object?>{},
         {'seed': 7},
         {'seed': '***'},
+        {'seed': '${'_' * 43}='},
         {'seed': base64.encode(Uint8List(31))},
         {'seed': base64.encode(Uint8List(33))},
       ]) {
@@ -211,6 +220,7 @@ void main() {
         close(Uint8List(64)),
         close([...Uint8List(64), ...utf8.encode('[]')]),
         close([...Uint8List(64), 0xFF, 0xFE]),
+        close(ana.signedWith([0xEF, 0xBB, 0xBF, ...open(text).sublist(64)])),
         '${JoinRequest.prefix}${'A' * JoinRequest.maxLength}',
       ]) {
         expect(() => JoinRequest.parse(crypto, bad), refused, reason: bad);

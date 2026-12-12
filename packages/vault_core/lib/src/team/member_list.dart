@@ -101,6 +101,7 @@ class MemberList {
     required this.signedAt,
     required List<TeamMember> members,
     required Uint8List names,
+    this.previous,
     Map<String, Object?> unknownFields = const {},
   }) : members = List.unmodifiable(members),
        names = Uint8List.fromList(names).asUnmodifiableView(),
@@ -110,6 +111,11 @@ class MemberList {
     }
     if (version < 1 || version > maxVersion) {
       throw const VaultFormatException('member list: version out of range');
+    }
+    final previous = this.previous;
+    if ((previous == null) != (version == 1) ||
+        (previous != null && !_hex32.hasMatch(previous))) {
+      throw const VaultFormatException('member list: previous');
     }
     if (!_hex32.hasMatch(vkId)) {
       throw const VaultFormatException('member list: vk_id is not 32 bytes');
@@ -151,6 +157,7 @@ class MemberList {
       signedAt: r.timestamp('signed_at'),
       members: [for (final m in r.list('members')) TeamMember.fromJson(m)],
       names: TeamFormat.decodeBase64(r.value('names'), 'member list.names'),
+      previous: r.optionalString('previous'),
       unknownFields: r.unknown(const {
         'schema',
         'vault_id',
@@ -160,6 +167,7 @@ class MemberList {
         'signed_at',
         'members',
         'names',
+        'previous',
       }),
     );
   }
@@ -171,6 +179,10 @@ class MemberList {
 
   final String vaultId;
   final int version;
+
+  /// [SignedMemberList.hash] of the list before this one in the file, null
+  /// in version 1. The current signature so covers the whole history.
+  final String? previous;
 
   /// Fingerprint of the vault key this list goes with (SPEC §4.4).
   final String vkId;
@@ -213,6 +225,7 @@ class MemberList {
     'signed_at': formatTimestamp(signedAt),
     'members': [for (final m in members) m.toJson()],
     'names': base64.encode(names),
+    'previous': previous,
   };
 
   @override
@@ -425,44 +438,49 @@ SignedMemberList verifyMemberLists(
   required MemberListPin pin,
 }) {
   checkListOrder(vaultId, lists);
+  const untrusted = MemberListRejected(MemberListProblem.untrusted);
+
+  // 1. From what this device trusts to the current list.
   var trusted = pin.owners;
-  MemberList? previous;
   for (final entry in lists) {
     if (entry.version < pin.version) continue;
     if (entry.version == pin.version) {
       if (entry.hash != pin.listHash) {
         throw const MemberListRejected(MemberListProblem.forked);
       }
-    } else {
-      final signer = trusted
-          .where((key) => entry.isSignedBy(crypto, key))
-          .firstOrNull;
-      if (signer == null) {
-        throw const MemberListRejected(MemberListProblem.untrusted);
-      }
-      // Right after the pin only the owners' keys are known, not their ids.
-      if (previous != null &&
-          !_sameKey(
-            previous.memberById(entry.list.signedBy)?.keys.signPublic,
-            signer,
-          )) {
-        throw const MemberListRejected(MemberListProblem.untrusted);
-      }
+    } else if (!trusted.any((key) => entry.isSignedBy(crypto, key))) {
+      throw untrusted;
     }
     trusted = [for (final o in entry.list.owners) o.keys.signPublic];
-    previous = entry.list;
   }
   if (lists.last.version < pin.version) {
     throw const MemberListRejected(MemberListProblem.rolledBack);
+  }
+
+  // 2. The whole history. This device may not need it any more, but the
+  // next writer publishes it again for devices that do.
+  SignedMemberList? before;
+  for (final entry in lists) {
+    final signer = (before ?? entry).list.memberById(entry.list.signedBy);
+    if (entry.list.previous != before?.hash ||
+        signer == null ||
+        !signer.isOwner ||
+        !entry.isSignedBy(crypto, signer.keys.signPublic)) {
+      throw untrusted;
+    }
+    before = entry;
   }
   return lists.last;
 }
 
 /// The shape every `member_lists` must have: not empty, at most
-/// [maxMemberLists], one vault, versions ascending.
+/// [maxMemberLists], one vault, versions ascending from 1.
 void checkListOrder(String vaultId, List<SignedMemberList> lists) {
   if (lists.isEmpty || lists.length > maxMemberLists) {
     throw const VaultFormatException('member_lists: number of lists');
+  }
+  if (lists.first.version != 1) {
+    throw const VaultFormatException('member_lists: version 1 is missing');
   }
   var last = 0;
   for (final entry in lists) {
@@ -478,26 +496,32 @@ void checkListOrder(String vaultId, List<SignedMemberList> lists) {
 
 const int maxMemberLists = 1024;
 
-/// [lists] with [next] as the current list. The one it replaces stays only
-/// if a later reader needs it to follow a change of owners (SPEC §11.8).
+/// The entries of a verified [lists] that stay when a new list replaces the
+/// current one. The current one is kept only if a later reader needs it to
+/// follow a change of owners (SPEC §11.8). The new list's
+/// [MemberList.previous] is the hash of the last of these.
+List<SignedMemberList> retainedMemberLists(List<SignedMemberList> lists) {
+  Set<String> ownersOf(SignedMemberList l) =>
+      _ownerSet(l.list.owners.map((m) => m.keys.signPublic));
+  final current = lists.last;
+  final earlier = lists.sublist(0, lists.length - 1);
+  final keep =
+      earlier.isEmpty || !_sameSet(ownersOf(earlier.last), ownersOf(current));
+  return [...earlier, if (keep) current];
+}
+
+/// [lists] with [next] as the current list.
 List<SignedMemberList> appendMemberList(
   List<SignedMemberList> lists,
   SignedMemberList next,
 ) {
-  Set<String> ownersOf(SignedMemberList l) =>
-      _ownerSet(l.list.owners.map((m) => m.keys.signPublic));
-  final current = lists.last;
-  if (next.version != current.version + 1) {
-    throw ArgumentError('version ${next.version} after ${current.version}');
+  final kept = retainedMemberLists(lists);
+  if (next.version != lists.last.version + 1 ||
+      next.list.previous != kept.last.hash) {
+    throw ArgumentError('not the list after version ${lists.last.version}');
   }
-  final earlier = lists.sublist(0, lists.length - 1);
-  final keep =
-      earlier.isEmpty || !_sameSet(ownersOf(earlier.last), ownersOf(current));
-  return [...earlier, if (keep) current, next];
+  return [...kept, next];
 }
-
-bool _sameKey(Uint8List? a, Uint8List b) =>
-    a != null && base64.encode(a) == base64.encode(b);
 
 Set<String> _ownerSet(Iterable<Uint8List> keys) => {
   for (final k in keys) base64.encode(k),

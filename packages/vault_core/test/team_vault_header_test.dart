@@ -315,11 +315,45 @@ void main() {
       }
     });
 
-    test('unknown fields survive a change', () {
-      final read = TeamVaultHeader.parse(
-        jsonEncode({...json(header), 'future': 7}),
+    test('unsigned fields are dropped, signed ones survive a change', () {
+      final list = header.current;
+      final signed = SignedMemberList.sign(
+        ana,
+        MemberList(
+          vaultId: list.vaultId,
+          version: 1,
+          vkId: list.vkId,
+          signedBy: list.signedBy,
+          signedAt: now,
+          members: list.members,
+          names: list.names,
+          unknownFields: {'future': 7},
+        ),
       );
-      expect(json(add(read, ben, 'Ben'))['future'], 7);
+      final read = TeamVaultHeader.parse(
+        jsonEncode({
+          ...json(header),
+          'member_lists': [signed.toJson()],
+          // Somebody with the bucket could pad the file until the next
+          // change makes it too large for everybody.
+          'padding': 'x' * (TeamVaultHeader.maxLength - 10000),
+        }),
+      )..verify(crypto, vaultId: header.vaultId, pin: MemberListPin.of(signed));
+      final changed = add(read, ben, 'Ben');
+      expect(json(changed), isNot(contains('padding')));
+      expect(changed.current.unknownFields, {'future': 7});
+    });
+
+    test('a version with a fraction is refused', () {
+      expect(
+        () => TeamVaultHeader.parse(
+          header.toJsonString().replaceFirst(
+            '"format_version": 2',
+            '"format_version": 2.0',
+          ),
+        ),
+        throwsA(isA<UnsupportedFormatVersion>()),
+      );
     });
   });
 
