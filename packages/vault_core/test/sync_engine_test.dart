@@ -530,6 +530,53 @@ void main() {
       expect(Conflict.of(item).deletions.single['device_id'], _deviceB);
     });
 
+    test('the files of a conflict come along', () async {
+      final (_, b, kept, withFile) = await rotatedOnA();
+      // On B: a conflict whose kept versions hold a file the bucket has and
+      // one that exists only here, and an icon that exists only here.
+      final fresh = await b.addAttachment(
+        Uint8List.fromList([5, 5]),
+        filename: 'only-here.jks',
+      );
+      final icon = await b.addAttachment(
+        Uint8List.fromList([6]),
+        filename: 'icon.png',
+      );
+      final item = (await items(b))[kept.id]!;
+      final version = Item.fromJson({
+        ...item
+            .copyWith(attachments: [withFile.attachments.single, fresh])
+            .toJson(),
+        'rev': item.rev.tick(now()).toString(),
+      });
+      await b.putItem(withConflict(item, Conflict()..addVersion(version)));
+      final app = await b.putApp(
+        b.newApp(name: 'Kitchenly').copyWith(iconBlobId: icon.blobId),
+      );
+
+      final b2 = (await engine(
+        b,
+      ).adoptRemoteKey(_password, crypto: crypto)).vault;
+      final contents = await b2.loadAll();
+      final files = Conflict.of(contents.items[kept.id]!)
+          .versions
+          .single
+          .attachments;
+      expect(await b2.readAttachment(files[0]), [7, 7, 7]);
+      expect(await b2.readAttachment(files[1]), [5, 5]);
+      final blobs = await b2.store.list(ObjectType.blob);
+      expect(
+        blobs,
+        containsAll([
+          for (final f in files) f.blobId,
+          contents.apps[app.id]!.iconBlobId,
+        ]),
+      );
+      for (final id in blobs) {
+        expect(bucket.keys, contains('${b2.vaultId}/blobs/$id.enc'));
+      }
+    });
+
     test('an organization added here survives the adoption', () async {
       final (a, b, _, _) = await rotatedOnA();
       final org = await b.putOrganization(b.newOrganization(name: 'Globex'));

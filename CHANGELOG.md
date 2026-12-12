@@ -8,6 +8,11 @@
   finds it the same way. Before, Settings › AI Agents was switched off
   with "Available on macOS for now." when the app didn't get a private
   `$XDG_RUNTIME_DIR`.
+- Rotating the vault key no longer loses the file of the other version in
+  an unresolved sync conflict. Before, that file couldn't be opened after a
+  rotation, and was deleted 30 days later. If you rotated the key with an
+  earlier version and the file hasn't been deleted yet, DevVault finds it
+  again.
 
 ## 1.3.1 (2026-12-02)
 

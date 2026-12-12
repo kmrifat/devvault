@@ -124,6 +124,10 @@ class VaultStore {
     }
   }
 
+  /// Whether there is an object at [type]/[id].
+  Future<bool> has(ObjectType type, String id) =>
+      _objectFile(type, id).exists();
+
   /// Writes [envelope] to [type]/[id], replacing what was there.
   ///
   /// Blobs are immutable (SPEC §3): writing a blob id that already exists

@@ -118,6 +118,19 @@ void main() {
     expect(report.waiting, isEmpty);
   });
 
+  test("an app's icon is still referenced", () async {
+    final vault = await create();
+    final icon = await vault.addAttachment(
+      Uint8List.fromList([9]),
+      filename: 'icon.png',
+    );
+    await vault.putApp(
+      vault.newApp(name: 'Kitchenly').copyWith(iconBlobId: icon.blobId),
+    );
+    final report = await gc(vault).run();
+    expect(report.waiting, isEmpty);
+  });
+
   test('a blob referenced again is forgiven', () async {
     final vault = await create();
     final blob = await vault.addAttachment(
