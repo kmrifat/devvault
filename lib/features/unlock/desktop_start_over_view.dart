@@ -11,6 +11,7 @@ class DesktopStartOverView extends StatelessWidget {
     super.key,
     required this.vaultId,
     required this.bucketNote,
+    required this.teamVaults,
     required this.confirm,
     required this.canErase,
     required this.busy,
@@ -22,6 +23,9 @@ class DesktopStartOverView extends StatelessWidget {
   /// The vault that would be erased, from its `vault.json`.
   final String? vaultId;
   final String bucketNote;
+
+  /// How many team vaults on this device go with it.
+  final int teamVaults;
   final TextEditingController confirm;
   final bool canErase;
   final bool busy;
@@ -64,7 +68,7 @@ class DesktopStartOverView extends StatelessWidget {
       children: [
         Text('Erased from this device', style: body),
         const SizedBox(height: 6),
-        for (final line in StartOverScreen.erased)
+        for (final line in StartOverScreen.erasedWith(teamVaults))
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text('•  $line', style: secondary),

@@ -26,6 +26,16 @@ class StartOverScreen extends ConsumerStatefulWidget {
     'Paired AI agents',
   ];
 
+  /// [erased], and what it means for the [teamVaults] on this device.
+  static List<String> erasedWith(int teamVaults) => [
+    ...erased,
+    if (teamVaults > 0)
+      '${teamVaults == 1 ? 'The team vault' : 'The $teamVaults team vaults'} '
+          'on this device, and the identity that opens '
+          '${teamVaults == 1 ? 'it' : 'them'}: an owner has to add you again '
+          'unless another device still has this vault',
+  ];
+
   /// What becomes of the bucket copy, or that there is none.
   static String bucketNote(SyncedCopy? copy) => copy == null
       ? "This vault doesn't sync, so this is its only copy."
@@ -41,6 +51,7 @@ class StartOverScreen extends ConsumerStatefulWidget {
 class _StartOverScreenState extends ConsumerState<StartOverScreen> {
   final _confirm = TextEditingController();
   late final SyncedCopy? _copy = ref.read(startOverProvider).syncedCopy();
+  late final int _teamVaults = ref.read(startOverProvider).teamVaults().length;
   bool _busy = false;
 
   bool get _confirmed =>
@@ -92,6 +103,7 @@ class _StartOverScreenState extends ConsumerState<StartOverScreen> {
         vaultId: vaultId,
         bucketNote: StartOverScreen.bucketNote(_copy),
         confirm: _confirm,
+        teamVaults: _teamVaults,
         canErase: _confirmed && !_busy,
         busy: _busy,
         onChanged: () => setState(() {}),
@@ -129,7 +141,7 @@ class _StartOverScreenState extends ConsumerState<StartOverScreen> {
                   const SizedBox(height: BCSpacing.lg),
                   const BCText('Erased from this device', type: BCTextType.h6),
                   const SizedBox(height: BCSpacing.xs),
-                  for (final line in StartOverScreen.erased)
+                  for (final line in StartOverScreen.erasedWith(_teamVaults))
                     Padding(
                       padding: const EdgeInsets.only(top: BCSpacing.xs),
                       child: BCText('•  $line', type: BCTextType.bodySm),

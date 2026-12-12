@@ -74,6 +74,26 @@ sealed class OpenVault {
     );
   }
 
+  /// A new item that isn't a credential but the client's own (SPEC §11.3),
+  /// stamped but not yet saved. [extraFields] go at the record's top level.
+  Item newTeamItem({
+    required String typeName,
+    required String title,
+    required Map<String, Object?> extraFields,
+  }) {
+    final now = _now();
+    return Item(
+      id: newId(),
+      typeName: typeName,
+      title: title,
+      createdAt: now,
+      updatedAt: now,
+      rev: _clock,
+      deviceId: deviceId,
+      unknownFields: extraFields,
+    );
+  }
+
   /// A new app, stamped but not yet saved; pass it to [putApp].
   AppRecord newApp({
     required String name,
