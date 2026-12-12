@@ -1207,6 +1207,8 @@ In addition to §10, a conforming reader of team vaults:
 5. Opens its own wrap and checks `vk_id` (§11.7).
 6. Opens `names` and every object with the VK (§5).
 
-Test vectors for each step are in `docs/format/vectors/team.json`, with a
-complete team vault in `mini-team-vault/`. They are added by the PRs that
-implement them (PLAN P8-02…P8-06).
+Test vectors are in `docs/format/vectors/team.json`:
+- `identities`: seeds with their keys, printed form, fingerprint and a join
+  request (steps 2 and 3).
+
+The other steps get theirs with the PRs that implement them (PLAN P8-03…P8-06).

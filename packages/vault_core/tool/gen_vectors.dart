@@ -12,6 +12,8 @@ import 'dart:typed_data';
 
 import 'package:vault_core/vault_core.dart';
 
+import 'gen_team_vectors.dart';
+
 const password = 'correct horse battery staple';
 const deviceId = '2530b979-e992-4aaf-8aac-52a2ce7abaf4';
 
@@ -278,6 +280,9 @@ Future<void> generate(Directory out) async {
   File('${out.path}/mini-vault.json').writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert(expected)}\n',
   );
+
+  // Team vaults (SPEC §11), from their own random stream.
+  await generateTeam(out);
 }
 
 /// A Markdown note on an app (SPEC §6.2).

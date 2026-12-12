@@ -1,0 +1,23 @@
+{
+  "about": "DevVault team vault test vectors. See docs/format/SPEC.md §11.",
+  "identities": [
+    {
+      "name": "Ana",
+      "seed": "BGeUYIJB2DswGxSVyjfG2gHxWJxjpIV0sykjAJHUvBk=",
+      "printed": "0HKS-8R42-87C3-PC0V-2JAW-MDY6-V80Z-2P4W-CEJ8-AX5K-54HG-14EM-QGCR-1CX0",
+      "sign_public": "QRMrWDgNPeRnrAw1QFN+/FYCKIWrilu+4TlZqcBUir4=",
+      "box_public": "qyxmHsCbpwDe7LoW8nj54KuI4PCu875dOy0KbTgRiyQ=",
+      "fingerprint": "5NHY-YKR9-407T-4RRT-YXZN",
+      "join_request": "devvault-join:1:LLhSzkXgN7r7c-M4_Y2GCAk3ROfiIBeH4_2rURalGADZg8AVySc3rnMf_pcJ3xDcBjkAgO2NbLGArAL5WDZ4AHsiYm94X3B1YmxpYyI6InF5eG1Ic0NicHdEZTdMb1c4bmo1NEt1STRQQ3U4NzVkT3kwS2JUZ1JpeVE9IiwibmFtZSI6IkFuYSIsInNpZ25fcHVibGljIjoiUVJNcldEZ05QZVJuckF3MVFGTisvRllDS0lXcmlsdSs0VGxacWNCVWlyND0ifQ"
+    },
+    {
+      "name": "Ben Çelik",
+      "seed": "k0hkv+2C96fUO7a782EEMfWmlqFlSqpoh9hpwb9FyA8=",
+      "printed": "JD46-9FZD-GBVT-FN1V-PTXZ-6R84-67TT-D5N1-CN5A-MT47-V1MW-3FT5-S07K-0C8G",
+      "sign_public": "WIlAfwdovROxUUje7uBjzHUA2kWbBxMjj5PzVbepz0Y=",
+      "box_public": "IdubhztENG0VKna+LWc33RMajc2r7PlYoN73yRJvYkQ=",
+      "fingerprint": "WSK2-JW8K-0RE5-4YDQ-FXP5",
+      "join_request": "devvault-join:1:3CdOTUfMgLyOUhOjylBI44ZopitnZST3eYDfmddDjpEQb-jACgVCMpmlhX-9TQGzXizo9aXzBLPDtS9TxV4HB3siYm94X3B1YmxpYyI6IklkdWJoenRFTkcwVktuYStMV2MzM1JNYWpjMnI3UGxZb043M3lSSnZZa1E9IiwibmFtZSI6IkJlbiDDh2VsaWsiLCJzaWduX3B1YmxpYyI6IldJbEFmd2RvdlJPeFVVamU3dUJqekhVQTJrV2JCeE1qajVQelZiZXB6MFk9In0"
+    }
+  ]
+}

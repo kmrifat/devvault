@@ -150,6 +150,37 @@ class VaultCrypto {
   Uint8List keyedHash({required SecureKey key, required Uint8List message}) =>
       _sodium.crypto.genericHash(message: message, outLen: 32, key: key);
 
+  /// The Ed25519 key pair of a 32-byte [seed]. The caller owns the secret
+  /// key.
+  KeyPair signKeyPair(SecureKey seed) => _sodium.crypto.sign.seedKeyPair(seed);
+
+  /// Ed25519 signature of [message] (64 bytes).
+  Uint8List sign({required Uint8List message, required SecureKey secretKey}) =>
+      _sodium.crypto.sign.detached(message: message, secretKey: secretKey);
+
+  /// Whether [signature] is [publicKey]'s signature of [message]. False for
+  /// a signature or key of the wrong length too.
+  bool verify({
+    required Uint8List message,
+    required Uint8List signature,
+    required Uint8List publicKey,
+  }) {
+    final ed25519 = _sodium.crypto.sign;
+    if (signature.length != ed25519.bytes ||
+        publicKey.length != ed25519.publicKeyBytes) {
+      return false;
+    }
+    return ed25519.verifyDetached(
+      message: message,
+      signature: signature,
+      publicKey: publicKey,
+    );
+  }
+
+  /// The X25519 public key of [secretKey] (32 bytes).
+  Uint8List boxPublicKey(SecureKey secretKey) =>
+      _sodium.crypto.scalarmult.base(n: secretKey);
+
   /// SHA-256 of [bytes] (file integrity, recovery-key checksum).
   static Uint8List sha256(List<int> bytes) =>
       Uint8List.fromList(hashes.sha256.convert(bytes).bytes);

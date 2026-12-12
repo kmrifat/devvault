@@ -14,7 +14,7 @@ base="${1:?base sha}"
 changed="$(git diff --name-only "$base"...HEAD)"
 
 format_code="$(printf '%s\n' "$changed" | grep -E \
-  '^packages/vault_core/lib/src/(crypto|format|keys|model)/|^packages/vault_core/lib/src/sync/hlc\.dart$' \
+  '^packages/vault_core/lib/src/(crypto|format|keys|model|team)/|^packages/vault_core/lib/src/sync/hlc\.dart$' \
   || true)"
 
 if [[ -z "$format_code" ]]; then
