@@ -13,10 +13,13 @@
 // clipboard is real: only made-up values are copied, and it is left
 // empty.
 //
-// Two things are simulated rather than sent through macOS: the menu bar
+// Three things are simulated rather than sent through macOS: the menu bar
 // owns ⌘ shortcuts there and a synthesized key never reaches AppKit, so
 // [_Walk.command] selects the menu item with that shortcut, as AppKit
-// would; and Return in a text field arrives as the field's input action.
+// would; Return in a text field arrives as the field's input action; and
+// context menus are AppKit's `NSMenu`s, which a test can't click, so
+// [_Menus] answers their channel: it records the commands the app asked
+// AppKit to show and picks one, or dismisses the menu.
 // Idle time for auto-lock is moved on the clock, not waited out.
 //
 // Each step takes a screenshot (the app's root, rendered to PNG) into a
@@ -64,7 +67,9 @@ import 'package:devvault/shared/desktop_ui.dart'
     show
         DesktopButton,
         DesktopFormRow,
+        DesktopGroupBox,
         DesktopIconButton,
+        DesktopNativeMenu,
         DesktopPopup,
         DesktopThemeContext;
 import 'package:flutter/gestures.dart';
@@ -226,6 +231,33 @@ class _Alerts implements AlertScheduler {
   Future<void> cancel(int id) async => cancelled.add(id);
 }
 
+/// A context menu the app asked AppKit to show: its commands, top to
+/// bottom, and its top-left corner in the window.
+typedef _ShownMenu = ({List<String> titles, Offset at});
+
+/// Stands in for AppKit's menus (macos/Runner/NativeMenu.swift) on
+/// `devvault/menu`. Every menu is recorded and answered with the command
+/// titled [pick], or dismissed when that is null.
+class _Menus {
+  final shown = <_ShownMenu>[];
+  String? pick;
+
+  Future<Object?> handle(MethodCall call) async {
+    if (call.method != 'popUp') throw MissingPluginException(call.method);
+    final args = call.arguments as Map;
+    final titles = [
+      for (final item in args['items'] as List)
+        (item as Map)['title'] as String,
+    ];
+    shown.add((
+      titles: titles,
+      at: Offset(args['x'] as double, args['y'] as double),
+    ));
+    final picked = titles.indexWhere((t) => t == pick);
+    return picked < 0 ? null : picked;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The walkthrough.
 // ---------------------------------------------------------------------------
@@ -235,7 +267,7 @@ void main() {
 
   // The roundtrip workflow runs every integration test on every
   // platform; this one drives the macOS menu bar and toolbar, so it only
-  // runs on macOS.
+  // runs on macOS, where macos-walkthrough.yml runs it.
   testWidgets(
     'macOS walkthrough: everything built so far',
     (tester) async {
@@ -282,6 +314,7 @@ class _Walk {
   final revealer = _Revealer();
   final links = _Links();
   final alerts = _Alerts();
+  final menus = _Menus();
   final keychain = MemoryCredentialStore();
   final shotKey = GlobalKey();
 
@@ -321,6 +354,10 @@ class _Walk {
     };
 
     await initWindow();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      DesktopNativeMenu.channel,
+      menus.handle,
+    );
     final crypto = await VaultCrypto.init();
     await tester.pumpWidget(
       RepaintBoundary(
@@ -388,6 +425,10 @@ class _Walk {
       // The app is already gone.
     }
     FlutterError.onError = _onError;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      DesktopNativeMenu.channel,
+      null,
+    );
     // The vault's folder holds only made-up items; the screenshots stay.
     if (support.existsSync()) support.deleteSync(recursive: true);
     if (bucket.existsSync()) bucket.deleteSync(recursive: true);
@@ -607,6 +648,32 @@ class _Walk {
       kind: PointerDeviceKind.mouse,
     );
     await settle();
+  }
+
+  /// Opens [row]'s context menu with [open] (a right click, or Shift-F10),
+  /// checks that AppKit is asked for exactly one menu, at the row, with
+  /// the commands [shows], and picks [pick]; null dismisses it, as Escape
+  /// does.
+  Future<void> contextMenu(
+    Finder row, {
+    required Future<void> Function() open,
+    required List<String> shows,
+    String? pick,
+  }) async {
+    assert(pick == null || shows.contains(pick));
+    final area = tester.getRect(row.first).inflate(8);
+    menus
+      ..shown.clear()
+      ..pick = pick;
+    await open();
+    menus.pick = null;
+    expect(menus.shown, hasLength(1), reason: 'one menu for $row');
+    expect(menus.shown.single.titles, shows);
+    expect(
+      area.contains(menus.shown.single.at),
+      isTrue,
+      reason: 'the menu opens at ${menus.shown.single.at}, not in $area',
+    );
   }
 
   Future<void> press(LogicalKeyboardKey key, {bool shift = false}) async {
@@ -923,7 +990,7 @@ class _Walk {
         await tap(
           find.descendant(
             of: find.byType(ShellToolbar),
-            matching: find.bySemanticsLabel(RegExp('^Import a file')),
+            matching: button('Import'),
           ),
         );
       } else {
@@ -1149,8 +1216,24 @@ class _Walk {
     expect(inInspector(find.text('Fields')), findsOneWidget);
     expect(inInspector(find.text('test.jks')), findsOneWidget);
     expect(inInspector(find.text('Save As…')), findsOneWidget);
-    // Expiry box: from the file.
-    expect(inInspector(find.text('From file')), findsOneWidget);
+    // Expiry box: from the file, in words and on its pill.
+    final expiryBox = find.ancestor(
+      of: inInspector(find.text('Read from the file itself.')),
+      matching: find.byType(DesktopGroupBox),
+    );
+    expect(expiryBox, findsOneWidget);
+    expect(
+      find.descendant(of: expiryBox, matching: find.text('From file')),
+      findsOneWidget,
+    );
+    // So does each field read from the file, and no other: the store
+    // password was typed.
+    expect(keystore.fields['store_password']!.source, FieldSource.user);
+    final fromFile = keystore.fields.values
+        .where((f) => f.source == FieldSource.file)
+        .length;
+    expect(fromFile, greaterThan(0));
+    expect(inInspector(find.text('From file')), findsNWidgets(1 + fromFile));
     // The store password the user typed is kept as a masked secret.
     expect(find.bySemanticsLabel('Store password, hidden'), findsOneWidget);
     expect(find.text(_fixturePassword), findsNothing);
@@ -1750,11 +1833,13 @@ class _Walk {
     router.go(Routes.vault());
     await settle();
     await shot('explorer');
-    await rightClick(inSidebar(find.text('Apps')));
-    await shot('explorer-apps-menu');
-    expect(find.text('New organization…'), findsOneWidget);
-    expect(find.text('New app…'), findsOneWidget);
-    await tapText('New organization…');
+    final apps = inSidebar(find.text('Apps'));
+    await contextMenu(
+      apps,
+      open: () => rightClick(apps),
+      shows: ['New organization…', 'New app…', 'New item…', 'New secure note…'],
+      pick: 'New organization…',
+    );
     await type(find.byKey(const ValueKey('organization-name')), 'Globex Walk');
     await tapText('Create');
     await until(
@@ -1765,9 +1850,19 @@ class _Walk {
     await settle();
     expect(sidebarRow('Globex Walk, 0 items'), findsOneWidget);
 
-    await rightClick(sidebarRow('Globex Walk'));
-    await shot('explorer-organization-menu');
-    await tapText('New app…');
+    // It has no apps yet, so there's nowhere to put a new item.
+    final globex = sidebarRow('Globex Walk');
+    await contextMenu(
+      globex,
+      open: () => rightClick(globex),
+      shows: [
+        'New app in Globex Walk…',
+        'New organization…',
+        'Edit organization…',
+        'Delete organization…',
+      ],
+      pick: 'New app in Globex Walk…',
+    );
     await type(find.byKey(const ValueKey('app-name')), 'Walkthrough App');
     final org = find.byKey(const ValueKey('app-organization'));
     expect(
@@ -1871,23 +1966,31 @@ class _Walk {
     expect(find.text('Edit app'), findsWidgets);
     await shot('explorer-f2-edit-app');
     await tap(button('Cancel'));
-    // Shift-F10 opens the row's menu.
-    await tap(sidebarRow('Walkthrough App'));
-    await press(LogicalKeyboardKey.f10, shift: true);
-    expect(find.text('Move to organization…'), findsOneWidget);
-    expect(find.text('Remove from Globex Walk'), findsOneWidget);
-    await shot('explorer-shift-f10-menu');
-    // The menu takes the keyboard (WALK-02): Escape closes it and the
-    // cursor is back on the row.
-    await press(LogicalKeyboardKey.escape);
-    expect(find.text('Move to organization…'), findsNothing);
-    await shot('explorer-menu-after-escape');
-    // ↓ then Return runs the menu's Edit app…, not the tree's row below.
+    // Shift-F10 opens the row's menu. AppKit has the keyboard while it's
+    // up, and Escape dismisses it: nothing runs or moves, and the cursor
+    // is still on the row (WALK-02), so F2 edits the same app.
+    final row = sidebarRow('Walkthrough App');
+    const appMenu = [
+      'New item…',
+      'New secure note…',
+      'Edit app…',
+      'Move to organization…',
+      'Remove from Globex Walk',
+      'Delete app…',
+    ];
+    Future<void> shiftF10() => press(LogicalKeyboardKey.f10, shift: true);
+    await tap(row);
     final before = location;
-    await press(LogicalKeyboardKey.f10, shift: true);
-    await press(LogicalKeyboardKey.arrowDown);
-    await press(LogicalKeyboardKey.enter);
-    expect(find.text('Move to organization…'), findsNothing);
+    await contextMenu(row, open: shiftF10, shows: appMenu);
+    expect(location, before);
+    expect(find.text('Edit app'), findsNothing);
+    await shot('explorer-menu-after-escape');
+    await press(LogicalKeyboardKey.f2);
+    expect(find.text('Edit app'), findsWidgets);
+    await tap(button('Cancel'));
+    // Picking Edit app… runs that command, not the tree's row below.
+    await tap(row);
+    await contextMenu(row, open: shiftF10, shows: appMenu, pick: 'Edit app…');
     expect(find.text('Edit app'), findsWidgets);
     expect(location, before);
     await shot('explorer-menu-edit-app');
@@ -1902,14 +2005,28 @@ class _Walk {
     // The item's context menu in the table.
     router.go(Routes.vault());
     await settle();
-    await rightClick(listed(title));
-    expect(find.text('Edit item…'), findsOneWidget);
-    expect(find.text('Move to app…'), findsOneWidget);
-    expect(find.text('Delete item…'), findsOneWidget);
-    await shot('explorer-item-menu');
-    // Escape closes the right-click menu too.
-    await press(LogicalKeyboardKey.escape);
-    expect(find.text('Move to app…'), findsNothing);
+    const itemMenu = ['Edit item…', 'Move to app…', 'Delete item…'];
+    final listRow = listed(title);
+    // Dismissed, it runs nothing.
+    final at = location;
+    await contextMenu(
+      listRow,
+      open: () => rightClick(listRow),
+      shows: itemMenu,
+    );
+    expect(location, at);
+    expect(find.text('Edit “$title”'), findsNothing);
+    await contextMenu(
+      listRow,
+      open: () => rightClick(listRow),
+      shows: itemMenu,
+      pick: 'Edit item…',
+    );
+    expect(find.text('Edit “$title”'), findsWidgets);
+    await shot('explorer-item-menu-edit');
+    await tap(button('Cancel'));
+    expect(find.text('Edit “$title”'), findsNothing);
+    expect(item(title).appId, app.id);
   }
 
   Future<void> _finalLock() async {

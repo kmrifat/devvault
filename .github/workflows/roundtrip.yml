@@ -4,6 +4,9 @@ name: Platform round-trip
 # give Go's known answers and complete a full vault round-trip inside the
 # real app. Linux, Windows and Android run on cheap runners; macOS and iOS
 # (10x minutes) run when dispatched by hand.
+#
+# On the cheap runners macos_walkthrough_test.dart skips itself, so a green
+# run here says nothing about it: macos-walkthrough.yml runs it on macOS.
 
 on:
   pull_request:

@@ -1,0 +1,63 @@
+name: macOS walkthrough
+
+# integration_test/macos_walkthrough_test.dart on a macOS runner: the real
+# app, driven through every desktop flow (docs/acceptance/macos-walkthrough.md).
+# `Platform round-trip` runs this file too, but only on Linux, Windows and
+# Android, where it skips itself, unless its macOS job is started by hand. So
+# this one runs whenever the app changes: the walk finds buttons and menus by
+# name, and goes stale when the UI moves.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-walkthrough.yml
+      - integration_test/**
+      - lib/**
+      - macos/**
+      - packages/**
+      - assets/**
+      - pubspec.yaml
+      - pubspec.lock
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-walkthrough.yml
+      - integration_test/**
+      - lib/**
+      - macos/**
+      - packages/**
+      - assets/**
+      - pubspec.yaml
+      - pubspec.lock
+  workflow_dispatch:
+
+concurrency:
+  group: macos-walkthrough-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.5
+
+jobs:
+  walkthrough:
+    name: macOS walkthrough
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test integration_test/macos_walkthrough_test.dart -d macos --reporter expanded
+        env:
+          LANG: en_US.UTF-8
+      - name: Upload the walk's screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: walkthrough-screenshots
+          path: ~/Library/Containers/com.binarycastle.devvault/Data/tmp/devvault-walkthrough-*/*.png
+          if-no-files-found: ignore

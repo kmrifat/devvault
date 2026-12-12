@@ -1,14 +1,22 @@
 # macOS walkthrough (P1-25)
 
-**Date:** 2026-10-09. **Build:** `main` at `b808752`, debug, Flutter
-3.47.5, on macOS 27.0 (Apple silicon), in the desktop layout with the
-native window and the macOS menu bar.
+**Last run:** 2026-12-13, all 22 steps pass. **Build:** `main` at `3d2775f`
+(1.3.2), debug, Flutter 3.47.5, on macOS 27.2.1 (Apple silicon), in the
+desktop layout with the native window and the macOS menu bar. The findings
+below are from the first run, 2026-10-09, on `b808752`.
 
 The walk is automated, so it can be run again after each fix:
 
 ```sh
-flutter test integration_test/macos_walkthrough_test.dart -d macos
+LANG=en_US.UTF-8 flutter test integration_test/macos_walkthrough_test.dart -d macos
 ```
+
+CI runs it too, in `macOS walkthrough`
+(`.github/workflows/macos-walkthrough.yml`), on every PR and push to `main`
+that touches the app. `Platform round-trip` doesn't cover it: the test skips
+itself on Linux, Windows and Android, and that workflow's macOS job only
+runs when started by hand. It never had been, so the walk was out of date
+from the P7 changes (2026-10-12) until 2026-12-13 with nothing failing.
 
 It opens the app on the screen and goes through every flow on the card
 the way a user would: clicks, typing, the menu bar's commands, keyboard
@@ -17,7 +25,10 @@ navigation in the explorer and a mouse drag. It takes 2 to 3 minutes.
 **It doesn't touch the owner's vault, settings or keychain.** The app runs
 with the provider overrides the widget tests use, pointed at a fresh
 temporary folder. The keychain is in memory. Notifications, save and open
-dialogs, Finder, the browser and the printer are recording fakes. Sync
+dialogs, Finder, the browser and the printer are recording fakes. Context
+menus are AppKit's own (`NSMenu`, P7-01), which a test can't click, so the
+walk answers their channel (`devvault/menu`): it checks the commands the app
+asks AppKit to show and where, then picks one or dismisses the menu. Sync
 uses a local folder (`LocalDirBackend`) in place of a bucket, and the AI
 agents socket is in the test's folder. Crypto is the real libsodium at
 the real Argon2id cost (64 MiB, 3 passes). The system clipboard is real.
@@ -27,16 +38,17 @@ because the sandboxed app can't read the source tree.
 `test/tool/walkthrough_fixtures_test.dart` keeps those copies equal to the
 originals.
 
-**Screenshots** (one per step, 71 on this run) go to the app's sandbox. The
+**Screenshots** (several in most steps) go to the app's sandbox. The
 test prints the folder's path:
 `~/Library/Containers/com.binarycastle.devvault/Data/tmp/devvault-walkthrough-<time>/`.
 They aren't committed. The names below are from that folder.
 
 ## Result
 
-**All 22 steps pass. They found 6 product problems** ([findings](#findings)).
-The test checks each one with `knownIssue(...)`, which logs and lists the
-problem instead of failing. It also reports when a problem no longer
+**All 22 steps pass, with no known issues.** The first run found 6 product
+problems ([findings](#findings)), all fixed since and checked as normal
+expectations. A new one can be recorded with `knownIssue(...)`, which logs
+and lists the problem instead of failing, and reports when it no longer
 reproduces. No Flutter errors (overflows, exceptions) were reported during
 the walk. Once a problem is fixed, its check becomes a normal expectation
 and the finding is marked **Fixed**.
@@ -48,7 +60,7 @@ and the finding is marked **Fixed**.
 | 2 | Vault › Lock (⌘L); a wrong password says "That password didn't open this vault" and clears the field; the right one unlocks | Pass | |
 | 3 | Import every type (D04 / N04), alternating the toolbar's Import and File › Import… (⌘I): `.p8` (Team ID asked), `.p12` (password), `.mobileprovision`, `.jks` (store password), `google-services.json`, `GoogleService-Info.plist`, service account, OAuth client, SSH key, an unknown file (generic), and the same file twice (Open existing) | Pass | Every fact the parser reads is on the sheet. The expiry comes from the file, or the sheet says there's none. Each item lands in the table, selected. WALK-04, WALK-05 (both fixed) |
 | 3b | File › New Item (⌘N): two Generic Secrets with your own expiry (in 10 days, 3 days ago) | Pass | Covers Generic Secret: on desktop, Import has no "Paste a secret" (that's the phone's B4b) |
-| 4 | Inspector: fields, "From file", reveal and hide a secret, the status bar's history, Save As… writes the file back byte for byte | Pass | |
+| 4 | Inspector: fields, "From file" on the expiry and on each field read from the file (not the typed password), reveal and hide a secret, the status bar's history, Save As… writes the file back byte for byte | Pass | |
 | 4b | Clipboard guard: Settings › Security › Clear copied secrets after 10 seconds; Copy Value puts it on the real clipboard; the toast says 10 seconds and has no secret; cleared after ~9.5–9.7 s; something copied since is left alone | Pass | |
 | 5 | Search (Edit › Find, ⌘F): by title, key ID (`TESTKEY123`) and file name (`google-services.json`); a secret's value finds nothing | Pass | |
 | 5b | Quick open (View › Quick Open, ⌘K): recent items, then by key ID, file name and title; Return opens; Escape closes; secrets aren't found | Pass | |
@@ -61,9 +73,9 @@ and the finding is marked **Fixed**.
 | 7f | Settings › Sync with a local folder in place of the bucket: Test Connection, Turn On Sync, a first sync (23 objects), Vault › Sync Now (⌘R); keys only in the keychain, not in settings.json | Pass | |
 | 7g | Pair a device (N08): QR and code, "Works for 10:00"; Done | Pass | No device paired |
 | 7h | Settings › AI Agents: setup command, no clients; turning agents on opens the socket, turning them off closes it | Pass | |
-| 8a | Explorer: Apps › New organization…; the organization's New app… fills in the organization | Pass | |
+| 8a | Explorer: Apps › New organization…; the organization's New app in Globex Walk… fills in the organization | Pass | Each menu's whole list of commands is checked |
 | 8b | Drag an item from the table onto an app with the mouse; the toast's Undo puts it back; drag again | Pass | |
-| 8c | Explorer keyboard: click, →, Return, ←, F2 (Edit app), Shift-F10, Home, type-to-jump; the table row's context menu | Pass | WALK-02 (fixed) |
+| 8c | Explorer keyboard: click, →, Return, ←, F2 (Edit app), Shift-F10 (dismissed: nothing runs and F2 still edits that app; Edit app… picked), Home, type-to-jump; the table row's context menu (dismissed, then Edit item…) | Pass | WALK-02 (fixed) |
 | 9 | Lock from the toolbar | Pass | |
 
 ## Findings
@@ -94,7 +106,11 @@ kit. From Shift-F10 or the menu key its first command is highlighted;
 after a right click nothing is, until ↓ or ↑. ↑/↓ move, Return or Space
 runs the command, and Escape closes the menu and gives the keyboard back
 to the explorer, with the cursor where it was. The macOS ⋯ pull-down
-button's menu works the same way. The walkthrough now expects this.
+button's menu works the same way. Since P7-01 the app's macOS window uses
+AppKit's own menus, which handle the keyboard themselves; the walk checks
+what happens once one is dismissed or a command is picked. The drawn menus'
+keys are covered by `test/desktop_context_menu_test.dart` and
+`test/desktop_pull_down_test.dart`.
 
 - **Steps:** In the explorer, click an app row and press Shift-F10. Then
   press Escape, or ↓ then Return. Or right-click a row in the table and
@@ -188,6 +204,11 @@ button's menu works the same way. The walkthrough now expects this.
 - The import sheet shows some facts raw: "Has private key: true" and
   ISO timestamps ("2027-10-07T00:00:00Z") above the formatted expiry.
   They are what the file says, so this is only about formatting.
+- Time left can read one day more than the calendar says. A date you type
+  is kept as midnight UTC, and time left counts 24-hour spans, rounded up
+  (`daysUntil` in `lib/core/expiry.dart`, on purpose). On 2026-12-13 at
+  02:40 in UTC+6, an item set to expire on Dec 23 read "11 days". After
+  06:00 it reads "10 days".
 - "Expiring in 30 days" opens the whole Expiry dashboard (expired and
   later items too), not only the item it counts. That's how N06 draws it.
 
@@ -210,6 +231,10 @@ The automated walk can't cover these:
   bar. The walk selects the menu item that has the shortcut, which is
   what AppKit does with the key. It doesn't press the keys. Return in a
   text field is sent as the field's input action.
+- **AppKit's context menus on screen.** The walk checks what the app sends
+  to `macos/Runner/NativeMenu.swift` and what it does with the answer, not
+  that the menu is drawn, its symbols, or its arrow keys, Return and
+  Escape.
 - **Real idle time and sleep.** The walk moves the clock past the
   auto-lock time instead of waiting, and doesn't sleep the Mac or lock
   the screen.
