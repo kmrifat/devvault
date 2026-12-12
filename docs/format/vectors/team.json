@@ -19,5 +19,70 @@
       "fingerprint": "WSK2-JW8K-0RE5-4YDQ-FXP5",
       "join_request": "devvault-join:1:3CdOTUfMgLyOUhOjylBI44ZopitnZST3eYDfmddDjpEQb-jACgVCMpmlhX-9TQGzXizo9aXzBLPDtS9TxV4HB3siYm94X3B1YmxpYyI6IklkdWJoenRFTkcwVktuYStMV2MzM1JNYWpjMnI3UGxZb043M3lSSnZZa1E9IiwibmFtZSI6IkJlbiDDh2VsaWsiLCJzaWduX3B1YmxpYyI6IldJbEFmd2RvdlJPeFVVamU3dUJqekhVQTJrV2JCeE1qajVQelZiZXB6MFk9In0"
     }
+  ],
+  "member_wraps": [
+    {
+      "about": "Opens.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "A3hxPBZunM41HiXVVqZGJErg+lSAC8zF8SbGA7lnlxhABVBmPL62n68Ge6U5OIM7GwsNcBM8ipgZW6t2a4abTzM9FcDjgpTDUXgFLTdh3pbWaf4ybiyLrn7X72fjIYcmpg/7r5ppbPYds7kcDPKxe0Q3Kc/LKkKnHt3tU4qie89NFlMtyZ/Xfsc0fNXo63xBUV2s/yDo8B4e7I/Fxg2zKCaiExNiYyeuy/yhYFz99nMmuZE=",
+      "vk": "vbqVXg0X88vEzOg0k191FL4zw+W1VxW8oLw94xkHA+s="
+    },
+    {
+      "about": "Sealed to another identity.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "ho4ZZ5ibGwrVrsAuizFa5vfg9ZaQquubKQatOrR01wmIOdouiQNZPr4A7E4kkTaFjyqDbLJEJ4hx/9D3XuKUaq632ilepA0Uy8qluh1Lazr2YPIyMbT8omE9PpKDifHRvz/opcJDuIAaRb8uiigIS4WxICfl7CC8mhyU1uET+abZZ7WYd+8WyZ8k5kWIWb76lTkDPM4nbXryk1exWbjb4iikI3FQVHxSK2/xLIEQSlyKyDc=",
+      "vk": null
+    },
+    {
+      "about": "For another vault.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "gAIy7X9MDn9fdszucZaLg8C/MfQSrkzxSwgwq3We2AhV1aGZfrNequgWB+MJ/suZzWeszQgp4Addquuu2XbmiNwrrAVO8X0txKhwtgNEE8V02BWHnNcYSjOu2WohL/IXJUdvrjqAmMEV/lYGR6z55Jt93DCHDeOzza/TdrbHrDsgQf9RgWssZ9R6MDHcJfNTkryZ+NFg6r4OueGeYdAAoCuP1BGG3aWxWozV6sM88APb+3o=",
+      "vk": null
+    },
+    {
+      "about": "For another member.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "krgmqgU2IaUBT60WWNNQJusQOkoBbo2RuhYjX07XdCNbQTHQyVA9HFdH05q/8R3EFreoOXOberzufGUjBiUACsSAsM2iSVEPAlvfYcxvG6+M0pc9jFV6GmPAumJBFUcRIrhhTP83Ho7/T64eKsLPUsu6Ix+yD7hlkocMPJw4Ycbt+SjuinwhoscuZcQPkPqImoFUzAfKeWiLHPl586qhuWnvJTX8tfhVUkNSXAMIAh533bA=",
+      "vk": null
+    },
+    {
+      "about": "Another key than vk_id names.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "+ApWq4qB2AsDo8TzdYmUXBsS5+/RIv446xxTwUq1VwnqTkatAuJ5BAfLXMkLgJCSE4pIbeg42HUcSMJU0ez3vB65MA4ydgNrU3AKM8ME6A6sQuHtSP7VF7V4TQydh4imoJD3+n7mQYYW5BszRBw66uZ3+4gwmM+4FsUzLBnu4d6fbU/w7jLBKbYVgGpJhBBhoR+6qqOlqbMUWurCUHe56z8Ifsjy5cb8d9NS9oVigoNJlWs=",
+      "vk": null
+    },
+    {
+      "about": "One bit changed.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "A3hxPBZunM41HiXVVqZGJErg+lSAC8zF8SbGA7lnlxhABVBmPL62n68Ge6U5OIM7GwsNcBM8ipgZW6t2aoabTzM9FcDjgpTDUXgFLTdh3pbWaf4ybiyLrn7X72fjIYcmpg/7r5ppbPYds7kcDPKxe0Q3Kc/LKkKnHt3tU4qie89NFlMtyZ/Xfsc0fNXo63xBUV2s/yDo8B4e7I/Fxg2zKCaiExNiYyeuy/yhYFz99nMmuZE=",
+      "vk": null
+    },
+    {
+      "about": "Truncated.",
+      "identity": 0,
+      "vault_id": "7f3c2d9e-1b4a-4c8f-9e2d-5a6b7c8d9a1e",
+      "member_id": "0d1c5e7a-2b3c-4d5e-8f60-718293a4b5c6",
+      "vk_id": "a9c5edc1636324c839baebb2c4e4dae3ab8dfb76bd0d7feb476807e637c219ee",
+      "wrapped": "A3hxPBZunM41HiXVVqZGJErg+lSAC8zF8SbGA7lnlxhABVBmPL62n68Ge6U5OIM7GwsNcBM8ipgZW6t2a4abTzM9FcDjgpTDUXgFLTdh3pbWaf4ybiyLrn7X72fjIYcmpg/7r5ppbPYds7kcDPKxe0Q3Kc/LKkKnHt3tU4qie89NFlMtyZ/Xfsc0fNXo63xBUV2s/yDo8B4e7I/Fxg2zKCaiExNiYyeuy/yhYFz99nMmuQ==",
+      "vk": null
+    }
   ]
 }

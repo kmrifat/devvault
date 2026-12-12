@@ -173,6 +173,17 @@ class IdentityKeys {
     );
   }
 
+  /// Opens what was sealed to this identity's X25519 key. Throws
+  /// [DecryptionFailed].
+  Uint8List openSealed(Uint8List cipherText) {
+    _checkUsable();
+    return _crypto.boxSealOpen(
+      cipherText: cipherText,
+      publicKey: publicKeys.boxPublic,
+      secretKey: _boxSecret,
+    );
+  }
+
   void dispose() {
     if (_disposed) return;
     _disposed = true;

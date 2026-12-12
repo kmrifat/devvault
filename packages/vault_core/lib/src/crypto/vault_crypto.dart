@@ -12,10 +12,11 @@ import 'package:sodium/sodium_sumo.dart';
 /// wiped on [SecureKey.dispose]. Whoever receives a key owns it and must
 /// dispose it.
 class VaultCrypto {
-  VaultCrypto._(this._sodium, this._random);
+  VaultCrypto._(this._sodium, this._random, {this._fixedRandom = false});
 
   final SodiumSumo _sodium;
   final Uint8List Function(int length) _random;
+  final bool _fixedRandom;
 
   static const int keyBytes = 32;
   static const int nonceBytes = 24;
@@ -36,7 +37,7 @@ class VaultCrypto {
       throw StateError('Deterministic randomness is for test vectors only');
     }
     final sodium = await SodiumSumoInit.init();
-    return VaultCrypto._(sodium, _SeededStream(seed).take);
+    return VaultCrypto._(sodium, _SeededStream(seed).take, fixedRandom: true);
   }
 
   /// libsodium's version, for diagnostics.
@@ -180,6 +181,59 @@ class VaultCrypto {
   /// The X25519 public key of [secretKey] (32 bytes).
   Uint8List boxPublicKey(SecureKey secretKey) =>
       _sodium.crypto.scalarmult.base(n: secretKey);
+
+  /// `crypto_box_seal`: encrypts [message] so that only the holder of
+  /// [publicKey]'s secret key can open it. It doesn't say who sealed it.
+  /// Throws [SodiumException] for a public key of low order.
+  Uint8List boxSeal({
+    required Uint8List message,
+    required Uint8List publicKey,
+  }) => _fixedRandom
+      ? _boxSealFixed(message, publicKey)
+      : _sodium.crypto.box.seal(message: message, publicKey: publicKey);
+
+  /// What `crypto_box_seal` does, with the ephemeral key from the fixed
+  /// randomness: libsodium takes it from the OS, and test vectors have to be
+  /// reproducible.
+  Uint8List _boxSealFixed(Uint8List message, Uint8List publicKey) {
+    final secretKey = randomKey();
+    try {
+      final ephemeral = boxPublicKey(secretKey);
+      final nonce = _sodium.crypto.genericHash(
+        message: Uint8List.fromList([...ephemeral, ...publicKey]),
+        outLen: nonceBytes,
+      );
+      final box = _sodium.crypto.box.easy(
+        message: message,
+        nonce: nonce,
+        publicKey: publicKey,
+        secretKey: secretKey,
+      );
+      return Uint8List.fromList([...ephemeral, ...box]);
+    } finally {
+      secretKey.dispose();
+    }
+  }
+
+  /// Opens what [boxSeal] made. Throws [DecryptionFailed] for any failure.
+  Uint8List boxSealOpen({
+    required Uint8List cipherText,
+    required Uint8List publicKey,
+    required SecureKey secretKey,
+  }) {
+    if (cipherText.length < _sodium.crypto.box.sealBytes) {
+      throw const DecryptionFailed();
+    }
+    try {
+      return _sodium.crypto.box.sealOpen(
+        cipherText: cipherText,
+        publicKey: publicKey,
+        secretKey: secretKey,
+      );
+    } on SodiumException {
+      throw const DecryptionFailed();
+    }
+  }
 
   /// SHA-256 of [bytes] (file integrity, recovery-key checksum).
   static Uint8List sha256(List<int> bytes) =>
