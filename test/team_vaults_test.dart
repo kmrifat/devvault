@@ -60,7 +60,7 @@ class _Computer {
     container.dispose();
     container = open();
     await session.unlock(testPassword);
-    await teams.identity(); // waits for the vaults to open
+    await teams.ready;
   }
 
   VaultSessionNotifier get session =>
@@ -220,7 +220,7 @@ void main() {
     final second = _Computer(dir, bucket, MemoryBackend());
     open.add(second);
     await second.session.unlock(testPassword);
-    await second.teams.identity();
+    await second.teams.ready;
     expect(second.states.single.name, 'Acme mobile');
     expect(second.states.single.problem!.kind, TeamProblemKind.notHere);
     await second.teams.fetch(id, settings: _settings, credentials: _keys);
@@ -373,7 +373,7 @@ void main() {
       final again = _Computer(ana.dir, bucket, MemoryBackend());
       open.add(again);
       await again.session.unlock(testPassword);
-      await again.teams.identity();
+      await again.teams.ready;
       expect(again.states.single.isOpen, isTrue);
     },
   );
@@ -390,5 +390,85 @@ void main() {
     expect(ana.credentials.values, isEmpty);
     expect(bucket.keys, contains('$id/vault.json'));
     expect(ana.container.read(agentBridgeProvider).prompts, isEmpty);
+  });
+
+  test('everything lost but the paper: a printed owner gets back in', () async {
+    final ana = await computer();
+    final id = await create(ana);
+    await ana.add(id, 'Stripe');
+    await ana.teams.syncNow(id);
+    final printed = IdentityKeys.generate(testCrypto);
+    final paper = printed.toPrinted();
+    final invitation = await ana.teams.addMember(
+      id,
+      JoinRequest.create(printed, 'Printed owner'),
+      confirmedFingerprint: printed.publicKeys.fingerprint,
+      role: TeamRole.owner,
+    );
+    printed.dispose();
+    // Later changes don't matter: the paper's pin still leads to them.
+    await ana.teams.rotateKey(id);
+
+    final fresh = await computer();
+    await expectLater(
+      fresh.teams.join(
+        invitation: invitation,
+        confirmedFingerprint: invitation.fingerprint,
+        settings: _settings,
+        credentials: _keys,
+      ),
+      throwsA(isA<NotAMember>()),
+    );
+    await fresh.teams.addPrintedIdentity(paper);
+    await fresh.teams.addPrintedIdentity(paper); // twice is once
+    await fresh.teams.join(
+      invitation: invitation,
+      confirmedFingerprint: invitation.fingerprint,
+      settings: _settings,
+      credentials: _keys,
+    );
+    expect(fresh.titles(id), ['Stripe']);
+    expect((fresh.unlocked.entry(id)!.vault as TeamVault).isOwner, isTrue);
+    expect(fresh.unlocked.vaults.first.index.teamItems, hasLength(3));
+    await expectLater(
+      fresh.teams.addPrintedIdentity('not a key'),
+      throwsA(isA<RecoveryKeyFormatException>()),
+    );
+  });
+
+  test('the app can keep something of its own in a team vault', () async {
+    final ana = await computer(), ben = await computer();
+    final id = await create(ana);
+    await invite(ana, ben, id, role: TeamRole.viewer);
+    ana.container.read(editPolicyProvider).rule = (_) => 'The trial ended.';
+    await ana.teams.saveOwnItem(
+      id,
+      typeName: 'team_note',
+      title: 'Note',
+      fields: {'note': 1},
+    );
+    await ben.teams.syncNow(id);
+    final index = ben.unlocked.entry(id)!.index;
+    expect(index.items, isEmpty);
+    expect(index.teamItems.single.unknownFields['note'], 1);
+    final mine = ana.unlocked.entry(id)!.index.teamItems.single;
+    await ana.teams.saveOwnItem(
+      id,
+      typeName: 'team_note',
+      title: 'Note',
+      fields: {'note': 2},
+      replaces: mine,
+    );
+    final items = ana.unlocked.entry(id)!.index.teamItems;
+    expect(items.single.unknownFields['note'], 2);
+    await expectLater(
+      ben.teams.saveOwnItem(
+        id,
+        typeName: 'team_note',
+        title: 'x',
+        fields: const {},
+      ),
+      throwsA(isA<VaultReadOnly>()),
+    );
   });
 }

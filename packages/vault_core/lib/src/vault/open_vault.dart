@@ -311,6 +311,37 @@ sealed class OpenVault {
     }
   }
 
+  /// Seals [bytes] with the vault's key for a file that stays on this
+  /// device (SPEC §3), such as a list the app keeps beside the vault.
+  /// [purpose] names the file: what was sealed for one doesn't open as
+  /// another. After the key is rotated it no longer opens.
+  Uint8List sealLocal(String purpose, List<int> bytes) {
+    final nonce = _crypto.randomBytes(VaultCrypto.nonceBytes);
+    return Uint8List.fromList([
+      ...nonce,
+      ..._crypto.aeadEncrypt(
+        message: Uint8List.fromList(bytes),
+        additionalData: _localData(purpose),
+        nonce: nonce,
+        key: _key,
+      ),
+    ]);
+  }
+
+  /// Opens what [sealLocal] sealed. Throws [DecryptionFailed].
+  Uint8List openLocal(String purpose, Uint8List sealed) {
+    if (sealed.length < VaultCrypto.nonceBytes) throw const DecryptionFailed();
+    return _crypto.aeadDecrypt(
+      cipherText: Uint8List.sublistView(sealed, VaultCrypto.nonceBytes),
+      additionalData: _localData(purpose),
+      nonce: Uint8List.sublistView(sealed, 0, VaultCrypto.nonceBytes),
+      key: _key,
+    );
+  }
+
+  Uint8List _localData(String purpose) =>
+      VaultCrypto.utf8Bytes('devvault/v1/local|$purpose|$vaultId');
+
   /// Moves this device's clock past a record another device wrote, so
   /// local edits after a sync order after it.
   void observe(Hlc rev) => _clock = _clock.receive(rev, _now());

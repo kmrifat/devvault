@@ -99,6 +99,9 @@ XChaCha20 is used rather than AES-GCM (96-bit nonces).
   - `<vault_id>.sync/base/<path>`: each object's ciphertext exactly as last
     synced, the common ancestor for a three-way merge. It is already
     encrypted and bound to its slot, so it needs no further protection.
+  - other files a client keeps beside a vault and that hold something
+    private are sealed with the VK: `nonce(24) || XChaCha20-Poly1305(bytes,
+    AAD = "devvault/v1/local|" purpose "|" vault_id)`.
 
 ---
 
@@ -788,6 +791,8 @@ type `team_identity` with one extra top-level field:
 - A client that knows the type MUST NOT list it with the user's
   credentials, offer it for editing, or give it to an agent or an export. It
   MUST warn before deleting it: an identity nobody has a copy of is gone.
+- That goes for **every** item whose type starts with `team_`, known or not,
+  in a personal or a team vault: it is something a client keeps for itself.
 - `identity` never changes. A new identity is a new item.
 - Two devices that were offline can each create one. Both are kept and both
   work. New join requests use the one with the lowest `created_at`, then the
