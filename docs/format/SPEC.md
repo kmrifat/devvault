@@ -702,7 +702,7 @@ records (§6), clock (§7) and merge rules (ADR-0004) are those of a personal
 vault. What differs is `vault.json` and everything about keys. The reasons
 are in ADR-0008.
 
-**Status: proposed**, not used by any released client.
+**Status: in development**, not used by any released client yet.
 
 ### 11.1 Threat model
 
@@ -1171,6 +1171,8 @@ follow the local one or doesn't match the new VK:
   to write to the bucket.
 - An object that doesn't open is left as it is and counted as unreadable
   (§5). It MUST NOT be treated as deleted.
+  A client SHOULD go on syncing everything else, so that one planted object
+  can't stop a vault.
 - The rotating device takes **one** listing right after its commit. An object
   that changed since its last pull, still sealed under the old VK, was
   written by someone who had not seen the rotation. It opens it with the old

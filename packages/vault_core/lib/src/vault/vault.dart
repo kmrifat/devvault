@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import '../crypto/vault_crypto.dart';
@@ -13,36 +14,40 @@ import '../model/item_type.dart';
 import '../model/records.dart';
 import '../store/vault_store.dart';
 import '../sync/hlc.dart';
+
+import '../team/identity_keys.dart';
+import '../team/member_list.dart';
+import '../team/team_rotation.dart';
+import '../team/team_vault_header.dart';
 import 'reencrypt.dart';
 
-/// An unlocked vault: reads and writes encrypted records and files.
-///
-/// Holds the vault key until [lock]. Every write is stamped with this
-/// device's id and a hybrid-logical-clock `rev`.
-class Vault {
+part 'open_vault.dart';
+part 'team_vault.dart';
+
+/// An unlocked personal vault (SPEC §4): opened with the master password or
+/// the recovery key.
+class Vault extends OpenVault {
   Vault._({
-    required this._crypto,
-    required this.store,
+    required super.crypto,
+    required super.store,
     required this._header,
-    required SecureKey this._vaultKey,
-    required this.deviceId,
-    required this._now,
-  }) : _clock = Hlc.zero(deviceId);
+    required super.vaultKey,
+    required super.deviceId,
+    required super.now,
+  });
 
-  final VaultCrypto _crypto;
-  final VaultStore store;
-  final String deviceId;
-  final DateTime Function() _now;
   VaultHeader _header;
-  SecureKey? _vaultKey;
-  Hlc _clock;
 
-  /// Largest attachment v1 accepts: blobs are sealed in one AEAD call.
-  static const int maxAttachmentBytes = 25 * 1024 * 1024;
+  /// See [OpenVault.maxAttachmentBytes].
+  static const int maxAttachmentBytes = OpenVault.maxAttachmentBytes;
+
+  /// See [OpenVault.recordTypes].
+  static const List<ObjectType> recordTypes = OpenVault.recordTypes;
 
   VaultHeader get header => _header;
+
+  @override
   String get vaultId => _header.vaultId;
-  bool get isLocked => _vaultKey == null;
 
   /// Creates a vault in [store] and returns it unlocked, together with the
   /// recovery key to show the user once. [vaultId] lets the caller choose
@@ -161,12 +166,6 @@ class Vault {
     );
   }
 
-  /// Runs [use] with the raw vault key, for a device-bound unlock to store
-  /// in the platform's biometric-protected key store (SPEC §9.1). [use]
-  /// must not keep or log the bytes: they're only valid during the call.
-  T withVaultKeyBytes<T>(T Function(Uint8List bytes) use) =>
-      _key.runUnlockedSync(use);
-
   /// Rewraps the vault key under [newPassword]. Writes `vault.json` and
   /// nothing else.
   Future<void> changePassword(String newPassword) async {
@@ -178,12 +177,6 @@ class Vault {
     );
     await store.writeHeader(updated);
     _header = updated;
-  }
-
-  /// Wipes the vault key. The [Vault] can't be used afterwards.
-  void lock() {
-    _vaultKey?.dispose();
-    _vaultKey = null;
   }
 
   /// Set when unlocking finished a rotation that was interrupted: the new
@@ -282,11 +275,6 @@ class Vault {
     _pendingRecoveryKey = newRecoveryKey;
   }
 
-  /// The id a rotation to this vault's key gave the blob [oldId] (SPEC §9),
-  /// for a device catching up on a rotation done elsewhere.
-  String rotatedBlobId(String oldId) =>
-      blobIdAfterRotation(_crypto, _key, oldId);
-
   Future<void> _finishRotation(
     String password,
     SecureKey newKey,
@@ -323,257 +311,6 @@ class Vault {
     }
   }
 
-  /// Every type of JSON record, in the order they're loaded and rotated.
-  static const List<ObjectType> recordTypes = [
-    ObjectType.item,
-    ObjectType.app,
-    ObjectType.organization,
-    ObjectType.tombstone,
-  ];
-
-  /// A new random object id.
-  String newId() => VaultKeys.uuidV4(_crypto);
-
-  /// A new item, stamped but not yet saved; pass it to [putItem].
-  Item newItem({
-    required ItemType type,
-    required String title,
-    Map<String, ItemField> fields = const {},
-  }) {
-    final now = _now();
-    return Item(
-      id: newId(),
-      typeName: type.wireName,
-      title: title,
-      fields: fields,
-      createdAt: now,
-      updatedAt: now,
-      rev: _clock,
-      deviceId: deviceId,
-    );
-  }
-
-  /// A new app, stamped but not yet saved; pass it to [putApp].
-  AppRecord newApp({
-    required String name,
-    String? organization,
-    String? kindName,
-    String? colorName,
-    List<String> bundleIds = const [],
-    List<String> packageNames = const [],
-    List<AppIdentifier> identifiers = const [],
-    String? notes,
-  }) {
-    final now = _now();
-    return AppRecord(
-      id: newId(),
-      name: name,
-      organization: organization,
-      kindName: kindName,
-      colorName: colorName,
-      bundleIds: bundleIds,
-      packageNames: packageNames,
-      identifiers: identifiers,
-      notes: notes,
-      createdAt: now,
-      updatedAt: now,
-      rev: _clock,
-      deviceId: deviceId,
-    );
-  }
-
-  /// A new organization, stamped but not yet saved; pass it to
-  /// [putOrganization].
-  OrganizationRecord newOrganization({required String name, String? notes}) {
-    final now = _now();
-    return OrganizationRecord(
-      id: newId(),
-      name: name,
-      notes: notes,
-      createdAt: now,
-      updatedAt: now,
-      rev: _clock,
-      deviceId: deviceId,
-    );
-  }
-
-  /// Saves [item], stamping a new `rev`, this device and the update time.
-  Future<Item> putItem(Item item) async {
-    if (item.isReadOnly) {
-      throw StateError('Item ${item.id} has a newer schema and is read-only');
-    }
-    final now = _now();
-    final stamped = item.copyWith(
-      rev: _tick(now),
-      deviceId: deviceId,
-      updatedAt: now,
-    );
-    await _writeRecord(stamped);
-    return stamped;
-  }
-
-  /// Saves [app], stamping a new `rev` and this device.
-  Future<AppRecord> putApp(AppRecord app) async {
-    final now = _now();
-    final stamped = app.copyWith(
-      updatedAt: now,
-      rev: _tick(now),
-      deviceId: deviceId,
-    );
-    await _writeRecord(stamped);
-    return stamped;
-  }
-
-  /// Saves [organization], stamping a new `rev`, this device and the update
-  /// time.
-  Future<OrganizationRecord> putOrganization(
-    OrganizationRecord organization,
-  ) async {
-    if (organization.isReadOnly) {
-      throw StateError(
-        'Organization ${organization.id} has a newer schema and is read-only',
-      );
-    }
-    final now = _now();
-    final stamped = organization.copyWith(
-      updatedAt: now,
-      rev: _tick(now),
-      deviceId: deviceId,
-    );
-    await _writeRecord(stamped);
-    return stamped;
-  }
-
-  /// Deletes a record: writes its tombstone, then removes the record file.
-  /// Its blobs stay until garbage collection (P2).
-  Future<Tombstone> delete(String id, TombstoneKind kind) async {
-    final now = _now();
-    final tombstone = Tombstone(
-      id: id,
-      kind: kind,
-      deletedAt: now,
-      rev: _tick(now),
-      deviceId: deviceId,
-    );
-    await _writeRecord(tombstone);
-    await store.delete(kind.recordType, id);
-    return tombstone;
-  }
-
-  /// Encrypts [bytes] as a new blob and returns the attachment entry to put
-  /// on an item.
-  Future<Attachment> addAttachment(
-    Uint8List bytes, {
-    required String filename,
-    String mime = 'application/octet-stream',
-  }) async {
-    if (bytes.length > maxAttachmentBytes) {
-      throw AttachmentTooLarge(bytes.length);
-    }
-    final blobId = newId();
-    final envelope = Envelope.seal(
-      _crypto,
-      slot: _slot(ObjectType.blob, blobId),
-      key: _key,
-      plaintext: bytes,
-    );
-    await store.write(ObjectType.blob, blobId, envelope);
-    return Attachment(
-      blobId: blobId,
-      filename: filename,
-      mime: mime,
-      size: bytes.length,
-      sha256: _hex(VaultCrypto.sha256(bytes)),
-    );
-  }
-
-  /// The original file bytes of [attachment], checked against its sha256.
-  /// Throws [AttachmentCorrupt] if the blob is missing, unreadable or
-  /// doesn't match.
-  Future<Uint8List> readAttachment(Attachment attachment) async {
-    final envelope = await store.read(ObjectType.blob, attachment.blobId);
-    if (envelope == null) throw AttachmentCorrupt(attachment.blobId);
-    final Uint8List bytes;
-    try {
-      bytes = Envelope.open(
-        _crypto,
-        slot: _slot(ObjectType.blob, attachment.blobId),
-        key: _key,
-        envelope: envelope,
-      );
-    } on DecryptionFailed {
-      throw AttachmentCorrupt(attachment.blobId);
-    }
-    if (bytes.length != attachment.size ||
-        _hex(VaultCrypto.sha256(bytes)) != attachment.sha256) {
-      throw AttachmentCorrupt(attachment.blobId);
-    }
-    return bytes;
-  }
-
-  /// Decrypts every item, app, organization and tombstone. Objects that
-  /// fail to open or parse are listed in [VaultContents.quarantined]
-  /// instead of failing the whole load (SPEC §5). Also moves this device's
-  /// clock past every `rev` it saw.
-  Future<VaultContents> loadAll() async {
-    final items = <String, Item>{};
-    final apps = <String, AppRecord>{};
-    final organizations = <String, OrganizationRecord>{};
-    final tombstones = <String, Tombstone>{};
-    final quarantined = <ObjectSlot>[];
-
-    for (final type in recordTypes) {
-      for (final id in await store.list(type)) {
-        final slot = _slot(type, id);
-        final record = await _readRecord(slot);
-        if (record == null) {
-          quarantined.add(slot);
-          continue;
-        }
-        _clock = _clock.receive(record.rev, _now());
-        switch (record) {
-          case final Item item:
-            items[id] = item;
-          case final AppRecord app:
-            apps[id] = app;
-          case final OrganizationRecord organization:
-            organizations[id] = organization;
-          case final Tombstone tombstone:
-            tombstones[id] = tombstone;
-        }
-      }
-    }
-    return VaultContents(
-      items: items,
-      apps: apps,
-      organizations: organizations,
-      tombstones: tombstones,
-      quarantined: quarantined,
-    );
-  }
-
-  /// Opens [envelope] as the record at [type]/[id] (sync: a pulled object
-  /// or a merge base). Returns null when it doesn't decrypt or doesn't
-  /// belong in that slot, the same test [loadAll] uses for quarantine.
-  SyncedRecord? openRecord(ObjectType type, String id, Uint8List envelope) {
-    final slot = _slot(type, id);
-    try {
-      final record = decodeRecord(
-        type,
-        Envelope.open(_crypto, slot: slot, key: _key, envelope: envelope),
-      );
-      return record.id == id ? record : null;
-    } on DecryptionFailed {
-      return null;
-    } on VaultFormatException {
-      return null;
-    }
-  }
-
-  /// Moves this device's clock past a record another device wrote, so
-  /// local edits after a sync order after it.
-  void observe(Hlc rev) => _clock = _clock.receive(rev, _now());
-
   /// Takes `vault.json` as another device wrote it (a password change
   /// there). Only the key wraps and KDF settings may differ: the vault id
   /// and the vault key fingerprint must match, or it throws
@@ -585,95 +322,4 @@ class Vault {
     await store.writeHeader(remote);
     _header = remote;
   }
-
-  /// Reads one item, or `null` if it doesn't exist. Throws if it exists
-  /// but can't be opened.
-  Future<Item?> readItem(String id) async {
-    final slot = _slot(ObjectType.item, id);
-    if (await store.read(ObjectType.item, id) == null) return null;
-    final record = await _readRecord(slot);
-    if (record is! Item) throw const DecryptionFailed();
-    return record;
-  }
-
-  Future<SyncedRecord?> _readRecord(ObjectSlot slot) async {
-    final envelope = await store.read(slot.type, slot.objectId);
-    if (envelope == null) return null;
-    try {
-      final plaintext = Envelope.open(
-        _crypto,
-        slot: slot,
-        key: _key,
-        envelope: envelope,
-      );
-      final record = decodeRecord(slot.type, plaintext);
-      // A record whose own id disagrees with its file name was moved.
-      return record.id == slot.objectId ? record : null;
-    } on DecryptionFailed {
-      return null;
-    } on VaultFormatException {
-      return null;
-    }
-  }
-
-  Future<void> _writeRecord(SyncedRecord record) => store.write(
-    record.objectType,
-    record.id,
-    Envelope.seal(
-      _crypto,
-      slot: _slot(record.objectType, record.id),
-      key: _key,
-      plaintext: Uint8List.fromList(encodeRecord(record)),
-    ),
-  );
-
-  Hlc _tick(DateTime now) => _clock = _clock.tick(now);
-
-  ObjectSlot _slot(ObjectType type, String id) =>
-      ObjectSlot(vaultId: vaultId, objectId: id, type: type);
-
-  SecureKey get _key => _vaultKey ?? (throw StateError('The vault is locked'));
-
-  static String _hex(List<int> bytes) =>
-      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-}
-
-/// Everything decrypted from a vault, plus what couldn't be.
-class VaultContents {
-  VaultContents({
-    required this.items,
-    required this.apps,
-    this.organizations = const {},
-    required this.tombstones,
-    required this.quarantined,
-  });
-
-  final Map<String, Item> items;
-  final Map<String, AppRecord> apps;
-  final Map<String, OrganizationRecord> organizations;
-  final Map<String, Tombstone> tombstones;
-
-  /// Objects that failed to decrypt or parse. Shown to the user, never
-  /// silently dropped or overwritten.
-  final List<ObjectSlot> quarantined;
-}
-
-/// The file is over [Vault.maxAttachmentBytes].
-class AttachmentTooLarge implements Exception {
-  const AttachmentTooLarge(this.bytes);
-
-  final int bytes;
-
-  @override
-  String toString() => 'AttachmentTooLarge($bytes bytes)';
-}
-
-/// A blob is missing, can't be decrypted, or doesn't match its sha256.
-class AttachmentCorrupt implements Exception {
-  const AttachmentCorrupt(this.blobId);
-
-  final String blobId;
-
-  @override
-  String toString() => 'AttachmentCorrupt($blobId)';
 }
