@@ -8,7 +8,8 @@ import 'format_error.dart';
 import 'kdf_params.dart';
 import 'timestamps.dart';
 
-/// `vault.json`, the vault's only plaintext object (SPEC §4).
+/// `vault.json` of a personal vault, its only plaintext object (SPEC §4). A
+/// team vault has its own: `TeamVaultHeader` (SPEC §11.6).
 @immutable
 class VaultHeader {
   VaultHeader({
@@ -79,6 +80,9 @@ class VaultHeader {
     final version = json['format_version'];
     if (version != Envelope.formatVersion) {
       throw UnsupportedFormatVersion(version);
+    }
+    if (json['vault_type'] != personal) {
+      throw const VaultFormatException('vault_type must be personal');
     }
     String string(String field) {
       final value = json[field];

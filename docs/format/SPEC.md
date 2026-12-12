@@ -1194,5 +1194,7 @@ Test vectors are in `docs/format/vectors/team.json`:
 - `member_list_chains`: what a reader with a given pin makes of a given
   `member_lists`: the current version, `untrusted`, `rolledBack` or `forked`
   (step 4).
+- `vault_json`: a vault its creator made, and the same vault with a second
+  member, as the exact text of `vault.json` (steps 1, 4 and 5).
 
 The complete team vault comes with the rotation (PLAN P8-06).
