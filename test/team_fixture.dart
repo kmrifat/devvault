@@ -95,9 +95,15 @@ class TeamFixture {
   VaultCrypto _crypto(WidgetTester tester) =>
       appContainer(tester).read(cryptoProvider);
 
-  /// A vault that belongs to somebody else, joined by this person as
-  /// [role]. Returns its id.
-  Future<String> joined(
+  /// What the storage can do, for tests where it can't do enough.
+  Override probing(StorageCapabilities capabilities) =>
+      storageProbeProvider.overrideWithValue((_, _, _) async => capabilities);
+
+  TeamSyncEngine? _theirs;
+
+  /// The invitation to a vault that belongs to somebody else (Maya), who has
+  /// added this person (Ana) as [role]. Not joined yet.
+  Future<Invitation> invited(
     WidgetTester tester, {
     String name = 'Acme mobile',
     TeamRole role = TeamRole.viewer,
@@ -118,7 +124,7 @@ class TeamFixture {
       now: () => testNow,
     );
     if (sample) await seedSampleVault(vault, testNow);
-    final engine = TeamSyncEngine(
+    final engine = _theirs = TeamSyncEngine(
       vault: vault,
       backend: bucket,
       capabilities: StorageCapabilities.full,
@@ -131,15 +137,45 @@ class TeamFixture {
       confirmedFingerprint: request.keys.fingerprint,
       role: role,
     );
-    final invitation = Invitation.create(vault.vaultId, vault.pin);
-    await _teams(tester).join(
-      invitation: invitation,
-      confirmedFingerprint: invitation.fingerprint,
-      settings: settings,
-      credentials: keys,
-    );
-    return vault.vaultId;
+    return Invitation.create(vault.vaultId, vault.pin);
   }))!;
+
+  /// [invited], and joined. Returns the vault's id.
+  Future<String> joined(
+    WidgetTester tester, {
+    String name = 'Acme mobile',
+    TeamRole role = TeamRole.viewer,
+    bool sample = false,
+  }) async {
+    final invitation = await invited(
+      tester,
+      name: name,
+      role: role,
+      sample: sample,
+    );
+    await tester.runAsync(
+      () => _teams(tester).join(
+        invitation: invitation,
+        confirmedFingerprint: invitation.fingerprint,
+        settings: settings,
+        credentials: keys,
+      ),
+    );
+    return invitation.vaultId;
+  }
+
+  /// Maya removes this person from the vault of [joined], and this person's
+  /// app finds out.
+  Future<void> removeMe(WidgetTester tester) => tester.runAsync(() async {
+    final engine = _theirs!;
+    final ana = engine.vault.members.members.last;
+    await engine.removeMembers({ana.id});
+    try {
+      await _teams(tester).rename(engine.vault.vaultId, 'x');
+    } on RemovedFromVault {
+      // What it finds.
+    }
+  });
 
   /// Puts [vaultId] in front.
   Future<void> show(WidgetTester tester, String vaultId) async {

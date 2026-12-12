@@ -375,4 +375,36 @@ void main() {
     await create();
     await expectLater(create(), throwsStateError);
   });
+
+  test('a local file opens for its purpose and its vault only', () async {
+    final dir = Directory.systemTemp.createTempSync('local_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final crypto = await VaultCrypto.init();
+    Future<Vault> make(String name) async {
+      final (vault, recovery) = await Vault.create(
+        crypto: crypto,
+        store: VaultStore(Directory('${dir.path}/$name')),
+        password: 'x',
+        deviceId: '2530b979-e992-4aaf-8aac-52a2ce7abaf4',
+        now: () => DateTime.utc(2026),
+        opsLimit: 1,
+        memLimit: KdfParams.minMemLimit,
+      );
+      recovery.dispose();
+      return vault;
+    }
+
+    final vault = await make('a');
+    final other = await make('b');
+    final sealed = vault.sealLocal('list', [1, 2, 3]);
+    expect(vault.openLocal('list', sealed), [1, 2, 3]);
+    for (final open in [
+      () => vault.openLocal('other', sealed),
+      () => other.openLocal('list', sealed),
+      () => vault.openLocal('list', Uint8List(5)),
+      () => vault.openLocal('list', Uint8List.fromList(sealed)..[30] ^= 1),
+    ]) {
+      expect(open, throwsA(isA<DecryptionFailed>()));
+    }
+  });
 }

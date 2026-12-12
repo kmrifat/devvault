@@ -99,6 +99,9 @@ XChaCha20 is used rather than AES-GCM (96-bit nonces).
   - `<vault_id>.sync/base/<path>`: each object's ciphertext exactly as last
     synced, the common ancestor for a three-way merge. It is already
     encrypted and bound to its slot, so it needs no further protection.
+  - other files a client keeps beside a vault and that hold something
+    private are sealed with the VK: `nonce(24) || XChaCha20-Poly1305(bytes,
+    AAD = "devvault/v1/local|" purpose "|" vault_id)`.
 
 ---
 
