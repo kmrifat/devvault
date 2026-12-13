@@ -91,6 +91,11 @@ jobs:
           ssh-key: ${{ secrets.DEVVAULT_TEAM_DEPLOY_KEY }}
           path: packages/devvault_team
           persist-credentials: false
+      # The runner's Git no longer brings it, and flutter-action needs it.
+      - name: unzip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.5
@@ -262,6 +267,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # The runner's Git no longer brings it, and flutter-action needs it.
+      - name: unzip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.5

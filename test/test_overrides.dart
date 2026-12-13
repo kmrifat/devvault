@@ -50,7 +50,14 @@ Future<Directory> testSupportDir([
 ]) async {
   final dir = Directory.systemTemp.createTempSync('devvault_test_');
   addTearDown(() {
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    if (!dir.existsSync()) return;
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows deletes no file that something still reads: a sync the test
+      // didn't wait for. The folder is in the system's temp folder.
+      if (!Platform.isWindows) rethrow;
+    }
   });
   if (vault != TestVault.none) {
     final c = crypto ?? testCrypto;

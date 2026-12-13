@@ -130,6 +130,11 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
+      # The runner's Git no longer brings it, and flutter-action needs it.
+      - name: unzip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
