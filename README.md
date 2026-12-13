@@ -113,6 +113,8 @@ checks it when you open it.
 
 ## License
 
-Apache License 2.0, see [`LICENSE`](LICENSE).
+The source in this repository is under the Apache License 2.0, see
+[`LICENSE`](LICENSE). The official builds also contain the team sharing
+package, which is not open source.
 
 [bc_ui]: https://pub.dev/packages/bc_ui
