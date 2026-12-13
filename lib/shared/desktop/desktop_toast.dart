@@ -63,9 +63,18 @@ void showDesktopToast(
     );
     return;
   }
-  final current = _current;
-  if (current != null && current.mounted) current.remove();
+  _removeCurrent?.call();
   late final OverlayEntry entry;
+  // A toast can be replaced in the frame its fade ends. `entry.mounted` is
+  // still true then, so what was removed is remembered here.
+  var removed = false;
+  void remove() {
+    if (removed) return;
+    removed = true;
+    entry.remove();
+    if (_removeCurrent == remove) _removeCurrent = null;
+  }
+
   // The root overlay is under the app's DesktopTheme, so the toast gets
   // the kit and colours from there.
   entry = OverlayEntry(
@@ -77,18 +86,15 @@ void showDesktopToast(
       actionLabel: actionLabel,
       onAction: onAction,
       duration: duration,
-      onClosed: () {
-        if (entry.mounted) entry.remove();
-        if (_current == entry) _current = null;
-      },
+      onClosed: remove,
     ),
   );
-  _current = entry;
+  _removeCurrent = remove;
   Overlay.of(context, rootOverlay: true).insert(entry);
 }
 
-/// The macOS or Yaru toast on screen, if any.
-OverlayEntry? _current;
+/// Removes the macOS or Yaru toast on screen, if there is one.
+VoidCallback? _removeCurrent;
 
 class _Toast extends StatefulWidget {
   const _Toast({
