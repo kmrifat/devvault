@@ -104,6 +104,39 @@ void main() {
     });
   }
 
+  for (final kit in [DesktopKit.macos, DesktopKit.yaru]) {
+    testWidgets('${kit.name}: a new toast, while the one showing is just '
+        'finishing', (tester) async {
+      var n = 0;
+      late BuildContext context;
+      await pumpDesktop(
+        tester,
+        kit,
+        Builder(
+          builder: (c) {
+            context = c;
+            return const SizedBox();
+          },
+        ),
+      );
+      void show() => showDesktopToast(context, title: 'Toast ${++n}');
+      show();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 199));
+      // Replaced before the frame in which its fade ends.
+      show();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('Toast 1'), findsNothing);
+      expect(find.text('Toast 2'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Toast 2'), findsNothing);
+    });
+  }
+
   testWidgets('macos: hovering keeps the banner open and shows its ×', (
     tester,
   ) async {
